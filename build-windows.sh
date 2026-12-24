@@ -139,7 +139,7 @@ if ((HAS_GAME)); then
         SDK_FILE="$EXEFS_DIR/sdk"
         [[ -f "$SDK_FILE" ]] || fail "generated game code is missing or stale, and exefs/sdk was not found in $GAME_DIR"
         printf 'Generating game code from %s\n' "$GAME_DIR"
-        make gen PY="$PYTHON" GAME="$GAME_REL"
+        make gen PY=python3 GAME="$GAME_REL"
     fi
 else
     printf 'No game dump found at %s; building runtime and launcher without mhgugame.dll\n' "$GAME_DIR"
@@ -155,9 +155,9 @@ cp src-tauri/target/release/mhgu-launcher.exe "$OUTPUT_DIR/MHGU-Launcher.exe"
 
 OBJ_DIR="$ROOT/obj"
 if ((HAS_GAME)); then
-    make -j"$JOBS_INPUT" PLATFORM=windows B="$OUTPUT_DIR" O="$OBJ_DIR" PY="$PYTHON" GAME="$GAME_REL" bundle data licenses launcher LAUNCHER_PREBUILT=1
+    make -j"$JOBS_INPUT" PLATFORM=windows B="$OUTPUT_DIR" O="$OBJ_DIR" PY=python3 GAME="$GAME_REL" bundle data licenses launcher LAUNCHER_PREBUILT=1
 else
-    make -j"$JOBS_INPUT" PLATFORM=windows B="$OUTPUT_DIR" O="$OBJ_DIR" PY="$PYTHON" SKIP_GAMELIB=1 bundle launcher LAUNCHER_PREBUILT=1
+    make -j"$JOBS_INPUT" PLATFORM=windows B="$OUTPUT_DIR" O="$OBJ_DIR" SKIP_GAMELIB=1 bundle launcher LAUNCHER_PREBUILT=1
 fi
 
 cp README.md LICENSE THIRD_PARTY_NOTICES "$OUTPUT_DIR/"

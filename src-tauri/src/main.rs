@@ -107,13 +107,6 @@ const FIELDS: &[Field] = &[
         kind: FieldKind::Select(&["Original", "3_11"]),
     },
     Field {
-        section: "Anti-aliasing",
-        key: "SSAO",
-        id: "ssao",
-        default: "Off",
-        kind: FieldKind::Toggle,
-    },
-    Field {
         section: "Upscaler",
         key: "FSR",
         id: "fsr",
@@ -2839,8 +2832,8 @@ mod tests {
     #[test]
     fn launcher_exposes_runtime_settings_and_validates_chat_key() {
         let settings = default_settings();
+        assert!(settings.get("ssao").is_none());
         for id in [
-            "ssao",
             "fxaaMode",
             "smoothGradients",
             "hdr",
