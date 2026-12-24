@@ -47,34 +47,54 @@ const categories = [
   { id: 'multiplayer', title: 'Multiplayer', icon: '◎' },
   { id: 'gameplay', title: 'Gameplay', icon: '⚔' },
   { id: 'application', title: 'Application', icon: '⚙' },
+  { id: 'dualScreen', title: 'Dual Screen', icon: '▥' },
 ];
 
-const controlIslands = [{ title: 'Mouse', fields: ['mouseSensitivity'] }];
+const controlIslands = [{
+  title: 'Mouse',
+  fields: [
+    'mouseSensitivity', 'mouseSensitivityY', 'mouseInvertY', 'mouseSmoothing',
+    'mouseCapture', 'menuMouse', 'mouseInput',
+  ],
+}];
 
 const categoryFields = {
   display: ['mode', 'resolution', 'renderResolution', 'aspectRatio', 'fov', 'uiAnchor'],
   graphics: [
     'msaa', 'fxaa', 'fxaaMode', 'ssao', 'fsr', 'fsrQuality', 'fsrSharpness',
     'fsrObjectMotion', 'fsrReactive', 'fsrAnimSurf', 'drawDistance', 'smoothGradients',
-    'showFps', 'fps', 'vsync', 'shaderPrewarm',
+    'anisotropicFiltering', 'fixKerning', 'fixWalkCycle', 'boldText', 'compatibilityMode',
+    'upscalerMethod', 'showFps', 'showBattery', 'showTemperature', 'fps', 'vsync',
+    'shaderPrewarm', 'loadingIndicator', 'jit',
   ],
   hdr: [
     'hdr', 'hdrPeak', 'hdrGame', 'hdrUi', 'hdrToneMapper', 'hdrGamma', 'hdrExposure',
     'hdrHighlights', 'hdrShadows', 'hdrContrast', 'hdrSaturation', 'hdrHighlightSaturation',
     'hdrFlare', 'hdrBloom', 'hdrScene', 'hdrAnalysis', 'hdrFormat',
   ],
-  controller: ['faceButtons', 'menuConfirm', 'buttonIcons', 'backgroundInput', 'rumble', 'keyboardPrompts', 'comboInputWindow'],
+  controller: [
+    'faceButtons', 'menuConfirm', 'buttonIcons', 'backgroundInput', 'rumble',
+    'keyboardPrompts', 'comboInputWindow', 'leftStickDeadzone', 'rightStickDeadzone',
+    'cameraKeySpeed', 'stickCameraSmoothing', 'controller', 'menuChord',
+    'titleBackExit', 'pauseKey', 'forgeMenuKey',
+  ],
   actions: [],
-  audio: ['volume', 'muteInBackground'],
+  audio: ['volume', 'muteInBackground', 'audioOutput', 'audioDevice'],
   keyboardMouse: [],
   multiplayer: [
     'hubServer', 'port', 'join', 'matchmakingKey', 'syncSmallMonsters', 'lagCompensation',
-    'shareUrgentCredit', 'ryuServers', 'ryuHost', 'ryuPassphrase', 'ryuServe', 'ryuServePort',
+    'shareUrgentCredit', 'shareDeviantCredit', 'directConnection', 'autokickCheaters',
+    'friendRequests', 'friendOnlineNotices', 'friendHubNotices', 'friendStatus',
+    'ryuServers', 'ryuHost', 'ryuPassphrase', 'ryuServe', 'ryuServePort',
     'roomServer', 'roomPassword', 'roomName', 'roomHost', 'roomServe', 'roomServePort',
     'discordRichPresence', 'discordShowHunter',
   ],
-  gameplay: ['villageQuestsInHub', 'hubHp', 'bonusContent', 'hp1', 'hp2', 'hp3', 'hp4', 'quests'],
-  application: ['language', 'menuTheme', 'menuScale', 'confirmExit', 'updates', 'saveLocation'],
+  gameplay: ['villageQuestsInHub', 'hubHp', 'holdASend', 'bonusContent', 'hp1', 'hp2', 'hp3', 'hp4', 'quests'],
+  application: [
+    'language', 'menuTheme', 'menuScale', 'confirmExit', 'updates', 'saveLocation',
+    'saveBackups', 'saveBackupsKept', 'backupLocation',
+  ],
+  dualScreen: ['secondDisplay'],
 };
 
 const fieldInfo = {
@@ -124,6 +144,12 @@ const fieldInfo = {
   fxaaMode: { label: 'FXAA mode', kind: 'select', options: ['Original', { label: '3.11', value: '3_11' }] },
   ssao: { label: 'SSAO', kind: 'toggle', help: 'Experimental depth-aware contact shadows, including around skybox edges. Needs scene depth, so flat 2D loading screens are unaffected; may reduce performance.' },
   smoothGradients: { label: 'Smooth gradients', kind: 'toggle', help: 'Uses higher-precision color for dark skies and soft glows; may cost GPU time.' },
+  anisotropicFiltering: { label: 'Anisotropic filtering', kind: 'select', options: ['Off', '2x', '4x', '8x', '16x'], help: 'Improve texture sharpness at oblique viewing angles.' },
+  fixKerning: { label: 'Text kerning and spacing', kind: 'toggle', help: 'Keep game text spacing even and apply kerning.' },
+  fixWalkCycle: { label: 'Village walk cycle fix', kind: 'toggle', help: 'Smooth the village walk cycle lurch.' },
+  boldText: { label: 'Bold game text', kind: 'toggle', help: 'Draw game text slightly thicker and wider.' },
+  compatibilityMode: { label: 'Graphics compatibility mode', kind: 'toggle', help: 'Disable optional graphics features that can crash unstable drivers.' },
+  upscalerMethod: { label: 'Upscaler method', kind: 'select', options: ['FSR3', 'SGSR2'], help: 'Choose temporal upscaling implementation.' },
   hdr: { label: 'HDR output', kind: 'toggle', help: 'Enable native HDR output and tune the picture for bright displays.' },
   hdrPeak: { label: 'Peak brightness', kind: 'number', min: 80, max: 10000, step: 10, help: 'Display peak brightness in nits.' },
   hdrGame: { label: 'Game brightness', kind: 'number', min: 48, max: 500, step: 1, help: 'Target luminance for the in-game picture.' },
@@ -167,7 +193,11 @@ const fieldInfo = {
   },
   vsync: { label: 'VSync', kind: 'toggle', help: 'Synchronize frames with your display refresh.' },
   showFps: { label: 'FPS counter', kind: 'toggle', help: 'Show a draggable frame-rate counter while playing.' },
+  showBattery: { label: 'Battery indicator', kind: 'select', options: ['Off', 'WithFPS', 'ByItself'], help: 'Android-only battery charge display.' },
+  showTemperature: { label: 'Temperature indicator', kind: 'select', options: ['Off', 'Celsius', 'Fahrenheit'], help: 'Android-only battery temperature display.' },
   shaderPrewarm: { label: 'Shader prewarm', kind: 'toggle', help: 'Translate game shaders in the background at startup to reduce first-use stutter. Initial startup takes longer and uses additional shader cache space.' },
+  loadingIndicator: { label: 'Loading indicator', kind: 'toggle', help: 'Show the startup loading indicator.' },
+  jit: { label: 'Native JIT', kind: 'toggle', help: 'Run Forge plugins and cheats as native code instead of interpreting them. Turn off if plugins or cheats crash.' },
   faceButtons: {
     label: 'Face button mapping',
     kind: 'select',
@@ -213,12 +243,23 @@ const fieldInfo = {
     options: ['Lenient', 'Strict'],
     help: 'Lenient allows more time between inputs in a combo; Strict requires more precise timing.',
   },
+  leftStickDeadzone: { label: 'Left stick deadzone (%)', kind: 'number', min: 0, max: 90, step: 1 },
+  rightStickDeadzone: { label: 'Right stick deadzone (%)', kind: 'number', min: 0, max: 90, step: 1 },
+  cameraKeySpeed: { label: 'Camera key speed', kind: 'number', min: 10, max: 720, step: 5, suffix: '°/s' },
+  stickCameraSmoothing: { label: 'Stick camera smoothing', kind: 'toggle' },
+  controller: { label: 'Controller', kind: 'text', placeholder: 'Auto', help: 'Leave Auto to use the most recently active controller.' },
+  menuChord: { label: 'Settings menu chord', kind: 'toggle', help: 'Allow Plus + Minus, Start + Back, or Enter + Backspace to open the settings menu.' },
+  titleBackExit: { label: 'Title Back asks to exit', kind: 'toggle' },
+  pauseKey: { label: 'Pause key', kind: 'text', placeholder: 'Pause', help: 'Leave blank or set Pause to control the offline pause key.' },
+  forgeMenuKey: { label: 'Forge menu key', kind: 'text', placeholder: 'Insert' },
   muteInBackground: {
     label: 'Mute when in background',
     kind: 'toggle',
     help: 'Mute game audio while its window is not focused.',
   },
   volume: { label: 'Master volume (%)', kind: 'number', min: 0, max: 100, help: 'Host audio volume, independent of the game audio settings.' },
+  audioOutput: { label: 'Audio output', kind: 'select', options: ['Stereo', '5.1'] },
+  audioDevice: { label: 'Audio device', kind: 'text', placeholder: 'System default', help: 'Leave blank to use the system default playback device.' },
   chatKey: {
     label: 'Chat key',
     kind: 'chatKey',
@@ -229,13 +270,16 @@ const fieldInfo = {
   language: {
     label: 'Menu language',
     kind: 'select',
-    options: [{ label: 'English', value: 'English' }, { label: 'Spanish', value: 'Spanish' }],
+    options: ['English', 'Spanish', 'Chinese', 'Korean'],
   },
   menuTheme: { label: 'Menu theme', kind: 'select', options: ['Gold', 'Blue', 'Hunter'] },
   menuScale: { label: 'Interface scale (%)', kind: 'number', min: 50, max: 200, step: 10 },
   confirmExit: { label: 'Confirm exit', kind: 'toggle' },
   updates: { label: 'Updates', kind: 'select', options: ['Ask', 'Auto', 'Off'] },
   saveLocation: { label: 'Save folder', kind: 'text', placeholder: 'Optional custom save folder', help: 'Leave blank to use the default save folder.' },
+  saveBackups: { label: 'Save backups', kind: 'toggle', help: 'Create a timestamped copy of save data each time the game saves.' },
+  saveBackupsKept: { label: 'Backups kept', kind: 'number', min: 1, max: 100, step: 1 },
+  backupLocation: { label: 'Backup folder', kind: 'text', placeholder: 'Optional custom backup folder' },
   mouseSensitivity: {
     label: 'Mouse sensitivity',
     kind: 'preset',
@@ -246,6 +290,12 @@ const fieldInfo = {
     step: 0.05,
     help: 'In a hunt, mouse movement directly turns the camera; elsewhere it controls the right stick. Click in the game window to capture the mouse.',
   },
+  mouseSensitivityY: { label: 'Vertical mouse sensitivity', kind: 'number', min: 0.1, max: 10, step: 0.05 },
+  mouseInvertY: { label: 'Invert mouse Y', kind: 'toggle' },
+  mouseSmoothing: { label: 'Mouse camera smoothing', kind: 'number', min: 0, max: 1, step: 0.05 },
+  mouseCapture: { label: 'Mouse capture', kind: 'select', options: ['Click', 'Hunt'] },
+  menuMouse: { label: 'Mouse menu navigation', kind: 'toggle', help: 'Use the pointer to select and activate settings in game menus.' },
+  mouseInput: { label: 'Mouse input', kind: 'toggle', help: 'Disable the mouse entirely when controller-only input is preferred.' },
   hubServer: {
     label: 'Hub server address',
     kind: 'text',
@@ -264,6 +314,13 @@ const fieldInfo = {
   syncSmallMonsters: { label: 'Synchronize small monsters', kind: 'toggle', help: 'Keep small monster state synchronized in multiplayer.' },
   lagCompensation: { label: 'Lag compensation', kind: 'toggle', help: 'Use the hunter’s real hit timing when the monster was seen by a different client.' },
   shareUrgentCredit: { label: 'Share Urgent quest credit', kind: 'toggle', help: 'Clearing another hunter’s Urgent quest also counts for you if you have unlocked it. Only your own save is changed.' },
+  shareDeviantCredit: { label: 'Share Deviant quest credit', kind: 'toggle', help: 'Clearing another hunter’s Deviant quest also counts for you if you have unlocked it.' },
+  directConnection: { label: 'Direct peer connection', kind: 'toggle', help: 'Let internet hub players connect directly when their routers allow it.' },
+  autokickCheaters: { label: 'Auto-kick suspected cheaters', kind: 'toggle', help: 'Experimental public-hub protection against gameplay-altering mods.' },
+  friendRequests: { label: 'Accept friend requests', kind: 'toggle' },
+  friendOnlineNotices: { label: 'Friend online notices', kind: 'toggle' },
+  friendHubNotices: { label: 'Friend hub notices', kind: 'toggle' },
+  friendStatus: { label: 'Friend status', kind: 'select', options: ['Online', 'DoNotDisturb', 'Offline'] },
   ryuServers: { label: 'Ryujinx servers', kind: 'text', placeholder: 'host:port, host2', help: 'Comma-separated Ryujinx LDN servers to search for crossplay hubs.' },
   ryuHost: { label: 'Ryujinx host', kind: 'text', placeholder: 'host or host:port', help: 'Use this to host a lobby on a Ryujinx server for crossplay.' },
   ryuPassphrase: { label: 'Ryujinx passphrase', kind: 'text', placeholder: 'private group key', help: 'Optional passphrase for private Ryujinx crossplay lobbies.' },
@@ -277,12 +334,14 @@ const fieldInfo = {
   roomServePort: { label: 'Room server port', kind: 'number', min: 1, max: 65535, help: 'Port for the local room server.' },
   villageQuestsInHub: { label: 'Village quests at the Hub', kind: 'toggle' },
   hubHp: { label: 'Village quest HP multiplier', kind: 'number', min: 0.05, max: 20, step: 0.05 },
+  holdASend: { label: 'Hold A to send rewards', kind: 'toggle', help: 'Rapidly send reward, trader, and Meownster items when holding A.' },
   bonusContent: { label: 'Copy bonus content', kind: 'toggle', help: 'Copy bonus content from a donor save.' },
   hp1: { label: '1 hunter', kind: 'number', min: 0.05, max: 20, step: 0.05 },
   hp2: { label: '2 hunters', kind: 'number', min: 0.05, max: 20, step: 0.05 },
   hp3: { label: '3 hunters', kind: 'number', min: 0.05, max: 20, step: 0.05 },
   hp4: { label: '4 hunters', kind: 'number', min: 0.05, max: 20, step: 0.05 },
   quests: { label: 'Per-quest HP multipliers', kind: 'quests', help: 'One multiplier or four comma-separated player-count values per quest. Example: Quest123 = 1.0, 1.2, 1.5, 2.0' },
+  secondDisplay: { label: 'Enable dual screen', kind: 'toggle', help: 'Enable MHXX-style dual screen support for compatible HUD elements.' },
 };
 const elements = Object.fromEntries([
   'home-screen', 'settings-screen', 'mods-screen', 'settings-nav', 'category-title',
@@ -818,7 +877,8 @@ function renderCategory(categoryId) {
   if (categoryId === 'gameplay') {
     for (const id of fieldIds.slice(0, 3)) elements['field-grid'].append(createField(id));
     const hpGroup = makeElement('div', 'hp-grid wide');
-    for (const id of fieldIds.slice(3, 7)) hpGroup.append(createField(id));
+    elements['field-grid'].append(createField('bonusContent'));
+    for (const id of fieldIds.slice(4, 8)) hpGroup.append(createField(id));
     elements['field-grid'].append(hpGroup, createField('quests'));
   } else if (categoryId === 'controller') {
     elements['field-grid'].append(createControlIsland('Controller', fieldIds));

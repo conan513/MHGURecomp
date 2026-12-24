@@ -35,6 +35,8 @@ GENFLAGS := -O2 -fno-strict-aliasing -ffp-contract=off -fno-math-errno -Wno-retu
 
 GEN_SRC  := $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/sdk/*.c)
 GEN_OBJ  := $(patsubst $(GEN)/%.c,$(O)/gen/%.o,$(GEN_SRC)) $(O)/gen/tools/gamelib_entry.o
+SKIP_GAMELIB ?= 0
+GAMELIB_BUILD = $(if $(filter 1,$(SKIP_GAMELIB)),,$(if $(GEN_SRC),$(GAMELIB)))
 RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) $(wildcard runtime/net/*.c) \
             runtime/nvn/objects.c runtime/nvn/cmdbuf.c runtime/nvn/frame_report.c runtime/nvn/nvn_args.c runtime/nvn/tegra.c runtime/nvn/formats.c \
             runtime/nvn/backend_null.c runtime/nvn/astc.c runtime/nvn/bcn.c runtime/nvn/maxwell/translate.c $(wildcard runtime/nvn/vulkan/*.c) \
@@ -150,6 +152,11 @@ LIB_STAMPS := $(if $(SDL_DEPS),$(SDL3_DIR)/.built) $(if $(SHADERC_DEPS),$(SHADER
 
 ifeq ($(PLATFORM),windows)
 EXE      := $(B)/mhgurecomp.exe
+LAUNCHER := $(B)/MHGU-Launcher.exe
+NPM      ?= npm
+CARGO    ?= cargo
+LAUNCHER_PREBUILT ?= 0
+PACKAGE_DIR ?= /f/mhgu-build-tools/build
 OSFLAGS  := -D_FILE_OFFSET_BITS=64 -DWIN32_LEAN_AND_MEAN -DNOMINMAX -D_CRT_RAND_S -D_POSIX_THREAD_SAFE_FUNCTIONS
 GENFLAGS += -D_FILE_OFFSET_BITS=64
 # (the GCC runtime - libstdc++, libgcc, winpthreads - linked in: three DLLs fewer to ship, and their licenses ask no
@@ -284,7 +291,7 @@ RT_CXX   += $(O)/rt/nvn/vulkan/ns_dlopen.o $(if $(filter arm64-v8a,$(ABI)),$(O)/
 endif
 endif
 
-all: $(EXE) $(if $(GEN_SRC),$(GAMELIB)) $(UPDATER) $(if $(filter windows,$(PLATFORM)),bundle) \
+all: $(EXE) $(GAMELIB_BUILD) $(UPDATER) $(if $(filter windows,$(PLATFORM)),bundle launcher) \
      $(if $(ANDROID),apk,data licenses pipelist cjkfont)
 
 # Host-only INI/settings regression test: no game dump or generated code required.
@@ -663,9 +670,40 @@ from_tools = $(if $(filter /%,$(1))$(findstring :,$(1)),$(1),../$(1))
 # (--with: MSYS2 packages linked into the executable or into a bundled DLL, whose licenses go along too: the static
 # GCC runtime, VulkanMemoryAllocator, and glslang / SPIRV-Tools inside shaderc's DLL)
 LICENSE_PKGS := libstdc++ libgcc libwinpthread vulkan-memory-allocator glslang spirv-tools zlib zstd
-bundle: $(EXE) $(if $(GEN_SRC),$(GAMELIB)) $(UPDATER)
+bundle: $(EXE) $(GAMELIB_BUILD) $(UPDATER)
 	@$(PY) tools/bundle_dlls.py "$$(cygpath -m "$$(dirname "$$(command -v $(CC))")")" $(B) $^ \
 	    $(if $(SDL_DEPS),--own $(SDL3_DIR)/bin --load libusb-1.0.dll) --licenses $(B)/licenses --with $(LICENSE_PKGS)
+
+ifneq ($(LAUNCHER),)
+package: bundle data licenses launcher
+	@mkdir -p "$(PACKAGE_DIR)"
+	@cp -a "$(B)/." "$(PACKAGE_DIR)/"
+	@mkdir -p "$(PACKAGE_DIR)/data"
+	@cp README.md LICENSE THIRD_PARTY_NOTICES "$(PACKAGE_DIR)/"
+endif
+
+ifeq ($(PLATFORM),windows)
+LAUNCHER_INPUTS := package.json package-lock.json scripts/build-launcher-icon.mjs backgrounds/launcher-icon.png \
+                   $(wildcard backgrounds/*.webp) \
+                   src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/build.rs src-tauri/tauri.conf.json \
+                   $(wildcard launcher-app/*.cjs launcher-app/*.html launcher-app/*.js launcher-app/*.css \
+                     launcher-app/*.mjs launcher-app/test/*.cjs src-tauri/src/*.rs src-tauri/capabilities/*.json)
+
+.PHONY: launcher
+ifeq ($(LAUNCHER_PREBUILT),1)
+launcher:
+	@test -f "$(LAUNCHER)" || { echo "launcher: expected prebuilt $(LAUNCHER)"; exit 1; }
+else
+launcher: $(LAUNCHER)
+
+$(LAUNCHER): $(LAUNCHER_INPUTS)
+	$(NPM) ci
+	$(NPM) run build:launcher
+	$(CARGO) build --manifest-path src-tauri/Cargo.toml --release
+	@mkdir -p "$(dir $@)"
+	cp src-tauri/target/release/mhgu-launcher.exe "$@"
+endif
+endif
 
 data: $(B)/data/.complete
 $(B)/data/.complete:

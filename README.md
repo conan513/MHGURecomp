@@ -351,6 +351,17 @@ Every setting is also in `mhgurecomp.ini`, with a comment above each one that ex
 
 </details>
 
+### Building on Windows
+
+With the MSYS2 UCRT64 build dependencies, Node.js 22+, and stable Rust installed, run `make -j2` from the repository.
+On Windows, this builds both `mhgurecomp.exe` and `MHGU-Launcher.exe`, then copies the complete runtime package
+(executables, required DLLs, and any built game/data files) to `F:\mhgu-build-tools\build`. Override the destination
+with `make PACKAGE_DIR=/f/another/path -j2` if needed. The package does not include game files unless you supplied
+your own dump for the build; the release still needs your own game data.
+
+For a one-click build, double-click `build-windows.bat`. It uses `data\` as the game dump folder and writes the result
+to `build\`. The game folder can also be supplied as `build-windows.bat --game C:\path\to\game --output C:\output`;
+use `--jobs 4` to set the build parallelism.
 ## Multiplayer
 
 Over LAN or a VLAN, this should work out of the box. You can automatically see other hubs that are on the same network as you.
