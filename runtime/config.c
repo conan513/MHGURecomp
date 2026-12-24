@@ -559,7 +559,7 @@ static const char DEFAULT_INI[] =
     "[Keybinds]\n"
     "; The keys or mouse buttons for each Switch button, for moving (the left stick) and for turning the item bar\n"
     "; (ItemLeft / ItemRight: one item per press, in a hunt, without holding L).\n"
-    "; Up to two each, separated by a comma, or None.\n"
+    "; Up to three each, separated by commas, or None.\n"
     "; Mouse buttons: Mouse Left, Mouse Right, Mouse Middle, Mouse 4, Mouse 5, Wheel Up, Wheel Down.\n"
     "; Esc, F1 and F7 to F12 are the recomp's own keys.\n"
     "MoveUp = W\n"
@@ -1254,7 +1254,9 @@ bool config_parse_keys(const char *value, int keys[BIND_KEYS]) {  // names separ
             while (b > a && isspace((unsigned char)b[-1])) *--b = 0;
             int code = config_key_code(a);
             if (!code || !bind_key_valid(code) || n == BIND_KEYS) return false;
-            if (!n || got[0] != code) got[n++] = code;
+            bool duplicate = false;
+            for (int i = 0; i < n; i++) if (got[i] == code) duplicate = true;
+            if (!duplicate) got[n++] = code;
             p += len;
             if (!*p) break;
         }

@@ -49,6 +49,15 @@ int main(int argc, char **argv) {
     assert(c.hp.quests == 2 && c.language == 0 && c.button_icons == 0);
     assert(c.save_location[0] == 0); // Portable build default: save\ beside the executable.
     assert(c.ssao == 1);
+    assert(config_key_code("1") == SDL_SCANCODE_1);
+    {
+        int dpad_keys[BIND_KEYS] = {0};
+        assert(config_parse_keys("1, Up", dpad_keys));
+        assert(dpad_keys[0] == SDL_SCANCODE_1 && dpad_keys[1] == SDL_SCANCODE_UP);
+    }
+    assert(config_key_code("2") == SDL_SCANCODE_2);
+    assert(config_key_code("3") == SDL_SCANCODE_3);
+    assert(config_key_code("4") == SDL_SCANCODE_4);
     assert(c.binds[BIND_A][0] == SDL_SCANCODE_F && c.binds[BIND_A][1] == SDL_SCANCODE_RETURN);
     assert(!config_restart_required(&c)); // Raw Auto/Desktop survives environment resolution.
     assert(fabsf(config_live_fov()-1.6f)<0.001f && fabsf(config_live_fps()-144.5f)<0.001f);

@@ -1636,12 +1636,8 @@ fn valid_key_binding(value: &str) -> bool {
     valid_key_binding_with_limit(value, MAX_BIND_KEYS)
 }
 
-fn valid_key_binding_for_field(value: &str, field: &Field) -> bool {
-    let max_keys = match field.key {
-        "DpadUp" | "DpadDown" | "DpadLeft" | "DpadRight" => 2,
-        _ => MAX_BIND_KEYS,
-    };
-    valid_key_binding_with_limit(value, max_keys)
+fn valid_key_binding_for_field(value: &str, _field: &Field) -> bool {
+    valid_key_binding_with_limit(value, MAX_BIND_KEYS)
 }
 
 fn valid_chat_key(value: &str) -> bool {
@@ -1728,11 +1724,7 @@ fn validate_settings(settings: &Value) -> HashMap<String, String> {
                 format!(
                     "{} must contain up to {} supported keys or mouse buttons.",
                     field.key,
-                    if matches!(field.key, "DpadUp" | "DpadDown" | "DpadLeft" | "DpadRight") {
-                        2
-                    } else {
-                        MAX_BIND_KEYS
-                    }
+                    MAX_BIND_KEYS
                 )
             }),
             FieldKind::ChatKey => (!valid_chat_key(value))
@@ -3374,6 +3366,7 @@ mod tests {
         settings["bindA"] = json!("J, Mouse 4");
         settings["bindY"] = json!("K, Mouse Middle");
         settings["bindDpadUp"] = json!("I");
+        settings["bindDpadUp"] = json!("1, Up, 5");
         settings["bindItemLeft"] = json!("Wheel Down");
         assert!(validate_settings(&settings).is_empty());
         save_settings(&directory, &settings).expect("save keybinds");
@@ -3381,18 +3374,18 @@ mod tests {
         let output = fs::read_to_string(ini_path(&directory)).expect("read updated ini");
         assert!(output.contains("[Keybinds]\nA = J, Mouse 4"));
         assert!(output.contains("Y = K, Mouse Middle"));
-        assert!(output.contains("DpadUp = I"));
+        assert!(output.contains("DpadUp = 1, Up, 5"));
         assert!(output.contains("ItemLeft = Wheel Down"));
         let loaded = read_settings(&directory).expect("reload settings");
         assert_eq!(loaded["bindA"], "J, Mouse 4");
         assert_eq!(loaded["bindY"], "K, Mouse Middle");
-        assert_eq!(loaded["bindDpadUp"], "I");
+        assert_eq!(loaded["bindDpadUp"], "1, Up, 5");
         assert_eq!(loaded["bindItemLeft"], "Wheel Down");
 
         settings["bindDpadUp"] = json!("not-a-key");
         assert!(validate_settings(&settings).contains_key("bindDpadUp"));
         settings["bindDpadUp"] = json!("J, K, L");
-        assert!(validate_settings(&settings).contains_key("bindDpadUp"));
+        assert!(validate_settings(&settings).is_empty());
         settings["bindDpadUp"] = json!("None");
         assert!(validate_settings(&settings).is_empty());
         settings["bindDpadUp"] = json!("Escape");
