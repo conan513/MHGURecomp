@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
     assert(fabsf(c.fov - 1.1f) < 0.001f);
     assert(g_config.width == 900 && fabsf(g_config.fov - 1.6f) < 0.001f);
     assert(c.hp.quests == 2 && c.language == 0 && c.button_icons == 0);
+    assert(c.save_location[0] == 0); // Portable build default: save\ beside the executable.
     assert(c.ssao == 1);
     assert(c.binds[BIND_A][0] == SDL_SCANCODE_F && c.binds[BIND_A][1] == SDL_SCANCODE_RETURN);
     assert(!config_restart_required(&c)); // Raw Auto/Desktop survives environment resolution.

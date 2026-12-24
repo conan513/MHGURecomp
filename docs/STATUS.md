@@ -592,7 +592,7 @@ Tested (2026-11-01) with a temporary harness, not committed: a quest loaded by M
 +0x50 set to 3 in the hunt (the game's own clear and result flow then runs), the bit forced to 0 at the start of 0x588d40,
 0x5ae3b4 made to answer "not the poster". Quest 206: testsave/save_0 On (key absent from the ini) -> set; the same with
 the progress byte +0x501 zeroed -> not set; a new hunter (testsave/newsave) -> not set; save_0 Off -> not set, as in the
-original; the new hunter as the poster -> set. Quest 101 (not Urgent), the new hunter -> set. 
+original; the new hunter as the poster -> set. Quest 101 (not Urgent), the new hunter -> set.
 Tested in a Local Play hub (2026-11-01, two instances on one PC, the user driving): host John Rise (HR83) posted The New
 Tenant (10216), joined by a new hunter whose 1-star Hub key quests were cleared solo, so that it had appeared at their
 counter. An insta-clear cheat (sQuest +0xec = 0x29) on the host ended the quest for both. The joiner's log: "[urgent]
@@ -2649,9 +2649,8 @@ console and logs to log.txt, and a fatal error shows a message box. `make clean`
 compiled files only). With a game folder argument (or MHGU_GAME_DIR) it uses the current folder as before; then the
 DLLs must be on PATH (C:\msys64\ucrt64\bin) unless it is the bundled build/mhgurecomp.exe.
 
-Save data: the standalone executable keeps saves in the player's own folder, %APPDATA%\MHGURecomp\save\ (save_0/
-system + system_backup, sdcard/), so deleting or rebuilding build/ can't take them along (platform plat_user_dir;
-the path is in the log: "[fs] mounted host directory"). With a game folder argument (the test scripts in run/) saves
+Save data: the standalone executable keeps saves in the portable `save\` folder beside the executable (save_0/
+system + system_backup, sdcard/), so the game folder can be moved with its saves. With a game folder argument (the test scripts in run/) saves
 stay in save/ under the current folder, so automated runs never touch the real save. MHGU_SAVE_DIR overrides both.
 Linux (not written yet): plat_user_dir should return $XDG_DATA_HOME/MHGURecomp, else ~/.local/share/MHGURecomp.
 First start without a save (checked 2026-10-21 with an empty save_0): the game shows "There is no data to load." and

@@ -61,8 +61,7 @@ bool plat_lock_file(const char *path);
 // Started without a game folder: work in the executable's folder; log to log.txt there when there is no terminal
 // (plat_fatal_notice then tells the player about a fatal error).
 void plat_standalone(void);
-// The player's own folder for this game, created if missing (save data lives there, away from the game folder so a
-// rebuilt or deleted build folder can't take it along): Windows %APPDATA%\MHGURecomp.
+// The player's own folder for this game, created if missing.
 // TODO(Linux): $XDG_DATA_HOME/MHGURecomp, else ~/.local/share/MHGURecomp (see docs/STATUS.md "Save data").
 bool plat_user_dir(char *buf, size_t size);
 // The files in a folder and its subfolders, 0 if it can't be read (main.c: whether the player's romfs is complete;

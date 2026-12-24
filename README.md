@@ -121,7 +121,7 @@ Releases may come out pretty often. To update automatically, start `mhgurecomp-u
 | What | Where |
 | --- | --- |
 | Settings | `mhgurecomp.ini` (safe to delete if you need to reset your settings) |
-| Save data | `%APPDATA%\MHGURecomp\save\` (Linux: `~/.local/share/MHGURecomp/save/`), or the folder set as Save folder in the settings menu (Menu Options tab, `SaveLocation` in `mhgurecomp.ini`) |
+| Save data | `save\` beside the executable, or the folder set as Save folder in the settings menu (Menu Options tab, `SaveLocation` in `mhgurecomp.ini`) |
 | Log | `log.txt`, please attach this file when opening an issue |
 | Screenshots | `shots\` (press F12) |
 | Mods | `mods\` one folder per mod (see below) |
@@ -129,7 +129,7 @@ Releases may come out pretty often. To update automatically, start `mhgurecomp-u
 | Cheats | `cheats\` `.txt` files with cheat codes (see below) |
 | Shader cache | `cache\` |
 
-To import your existing saves from the Switch, put the `system` and `system_backup` files in `%APPDATA%\MHGURecomp\save\save_0\` (Linux: `~/.local/share/MHGURecomp/save/save_0/`).
+To import your existing saves from the Switch, put the `system` and `system_backup` files in `save\save_0\` beside the executable.
 
 ### Android
 
@@ -225,7 +225,7 @@ The FPS counter has a **Battery indicator** next to it (Graphics & Audio): off, 
 its own.
 
 There is no Restart in the menu on Android (the app can't start itself again): use Exit game and open it again. From the PC version, copy the
-contents of `%APPDATA%\MHGURecomp\save\save_0\` (Linux: `~/.local/share/MHGURecomp/save/save_0/`). From a Switch,
+contents of `save/save_0/` beside the PC executable. From a Switch,
 use the same files you'd use on PC. Copy `save/save_0/` back to your PC now and then as a backup.
 
 Public internet hubs on Android are shared with PC players on the default hub server. A matchmaking key (settings
@@ -676,10 +676,8 @@ cd build && ./mhgurecomp
 ```
 
 `build/` becomes the game folder exactly as on Windows: `mhgurecomp`, `mhgugame.so` with the recompiled game
-code and `data/` as hard links to your game files, nothing else; the ini, caches and `mods/` are written beside
-them when it runs (`MHGU_HOME=<folder>` puts those there instead). Saves go to
-`$XDG_DATA_HOME/MHGURecomp/save`, default `~/.local/share/MHGURecomp/save` — the folder the Windows build
-keeps them in under `%APPDATA%`, same layout, so moving a save across is copying `save_0`.
+code and `data/` as hard links to your game files, nothing else; the ini, saves, caches and `mods/` are written beside
+them when it runs (`MHGU_HOME=<folder>` puts those there instead). The portable save layout is `save/save_0`.
 
 From Windows, the Linux build can be made in WSL with Arch Linux (`wsl --install -d archlinux`), straight from the
 Windows checkout, into its own folders so the Windows build is left alone:

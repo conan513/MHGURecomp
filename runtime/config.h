@@ -165,7 +165,7 @@ typedef struct {
     int show_battery;         // [Performance] ShowBattery: BATTERY_*, the battery's charge beside the frame rate or alone
     int show_temperature;     // [Performance] ShowTemperature (Android): TEMP_*, the device's temperatures under the frame rate
     char save_location[256];  // [Application] SaveLocation (PC): the folder holding the save (save_0/), "" the default
-                              // (%APPDATA%\MHGURecomp\save, ~/.local/share/MHGURecomp/save: main.c)
+                              // (the portable save folder beside the executable)
     int backups_on;           // [Save Backups] Backups: a copy of the save at each save (services/fs.c)
     int save_backups;         // [Save Backups] BackupsKept: how many of those copies are kept, 1-100
     char backup_location[256]; // [Save Backups] BackupLocation (PC): the folder the backups go in, "" <save folder>/backups

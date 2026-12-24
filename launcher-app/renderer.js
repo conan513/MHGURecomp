@@ -276,7 +276,7 @@ const fieldInfo = {
   menuScale: { label: 'Interface scale (%)', kind: 'number', min: 50, max: 200, step: 10 },
   confirmExit: { label: 'Confirm exit', kind: 'toggle' },
   updates: { label: 'Updates', kind: 'select', options: ['Ask', 'Auto', 'Off'] },
-  saveLocation: { label: 'Save folder', kind: 'text', placeholder: 'Optional custom save folder', help: 'Leave blank to use the default save folder.' },
+  saveLocation: { label: 'Save folder', kind: 'text', placeholder: 'Optional custom save folder', help: 'Leave blank to use the portable save folder beside the executable.' },
   saveBackups: { label: 'Save backups', kind: 'toggle', help: 'Create a timestamped copy of save data each time the game saves.' },
   saveBackupsKept: { label: 'Backups kept', kind: 'number', min: 1, max: 100, step: 1 },
   backupLocation: { label: 'Backup folder', kind: 'text', placeholder: 'Optional custom backup folder' },
