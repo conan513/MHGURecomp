@@ -21,12 +21,21 @@
 
 #include "keymap.h"
 
-#define DEFAULT_BINDS {{SDL_SCANCODE_W}, {SDL_SCANCODE_S}, {SDL_SCANCODE_A}, {SDL_SCANCODE_D}, {SDL_SCANCODE_LSHIFT},     \
-    {KEY_MOUSE + SDL_BUTTON_RIGHT}, {SDL_SCANCODE_SPACE}, {KEY_MOUSE + SDL_BUTTON_LEFT},                               \
-    {SDL_SCANCODE_R, KEY_MOUSE + SDL_BUTTON_MIDDLE},                                                                   \
-    {SDL_SCANCODE_Q}, {SDL_SCANCODE_E}, {SDL_SCANCODE_TAB}, {SDL_SCANCODE_T}, {SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER}, \
-    {SDL_SCANCODE_BACKSPACE}, {SDL_SCANCODE_UP}, {SDL_SCANCODE_DOWN}, {SDL_SCANCODE_LEFT}, {SDL_SCANCODE_RIGHT},          \
+#define DEFAULT_BINDS {{SDL_SCANCODE_W}, {SDL_SCANCODE_S}, {SDL_SCANCODE_A}, {SDL_SCANCODE_D}, {SDL_SCANCODE_CAPSLOCK}, \
+    {SDL_SCANCODE_F, SDL_SCANCODE_RETURN, KEY_MOUSE + SDL_BUTTON_RIGHT}, {SDL_SCANCODE_SPACE, SDL_SCANCODE_BACKSPACE}, \
+    {SDL_SCANCODE_G, SDL_SCANCODE_H, KEY_MOUSE + SDL_BUTTON_LEFT}, {SDL_SCANCODE_E, SDL_SCANCODE_T}, \
+    {SDL_SCANCODE_Q, SDL_SCANCODE_U}, {SDL_SCANCODE_LSHIFT}, {SDL_SCANCODE_TAB, SDL_SCANCODE_Z}, \
+    {SDL_SCANCODE_R, SDL_SCANCODE_B}, {SDL_SCANCODE_KP_ENTER}, {SDL_SCANCODE_C, SDL_SCANCODE_V}, \
+    {SDL_SCANCODE_1, SDL_SCANCODE_UP}, {SDL_SCANCODE_3, SDL_SCANCODE_DOWN}, {SDL_SCANCODE_4, SDL_SCANCODE_LEFT}, \
+    {SDL_SCANCODE_2, SDL_SCANCODE_RIGHT}, {SDL_SCANCODE_LCTRL}, {SDL_SCANCODE_LALT}, {KEY_WHEEL_UP}, {KEY_WHEEL_DOWN}}
+#define PREVIOUS_UPSTREAM_BINDS {{SDL_SCANCODE_W}, {SDL_SCANCODE_S}, {SDL_SCANCODE_A}, {SDL_SCANCODE_D}, {SDL_SCANCODE_LSHIFT}, \
+    {KEY_MOUSE + SDL_BUTTON_RIGHT}, {SDL_SCANCODE_SPACE}, {KEY_MOUSE + SDL_BUTTON_LEFT}, \
+    {SDL_SCANCODE_R, KEY_MOUSE + SDL_BUTTON_MIDDLE}, {SDL_SCANCODE_Q}, {SDL_SCANCODE_E}, {SDL_SCANCODE_TAB}, \
+    {SDL_SCANCODE_T}, {SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER}, {SDL_SCANCODE_BACKSPACE}, \
+    {SDL_SCANCODE_UP}, {SDL_SCANCODE_DOWN}, {SDL_SCANCODE_LEFT}, {SDL_SCANCODE_RIGHT}, \
     {SDL_SCANCODE_LCTRL, SDL_SCANCODE_RCTRL}, {SDL_SCANCODE_LALT, SDL_SCANCODE_RALT}, {KEY_WHEEL_UP}, {KEY_WHEEL_DOWN}}
+static const int previous_upstream_binds[BINDS][BIND_KEYS] = PREVIOUS_UPSTREAM_BINDS;
+static const int default_binds[BINDS][BIND_KEYS] = DEFAULT_BINDS;
 // [Graphics] BoldText: on by default on Android (a phone's small screen reads the bolder letters more easily)
 #ifdef __ANDROID__
 #define BOLD_TEXT_DEFAULT 1
@@ -557,23 +566,23 @@ static const char DEFAULT_INI[] =
     "MoveDown = S\n"
     "MoveLeft = A\n"
     "MoveRight = D\n"
-    "Walk = Left Shift\n"
-    "A = Mouse Right\n"
-    "B = Space\n"
-    "X = Mouse Left\n"
-    "Y = R, Mouse Middle\n"
-    "L = Q\n"
-    "R = E\n"
-    "ZL = Tab\n"
-    "ZR = T\n"
-    "Plus = Return, Keypad Enter\n"
-    "Minus = Backspace\n"
-    "DpadUp = Up\n"
-    "DpadDown = Down\n"
-    "DpadLeft = Left\n"
-    "DpadRight = Right\n"
-    "LeftStickClick = Left Ctrl, Right Ctrl\n"
-    "RightStickClick = Left Alt, Right Alt\n"
+    "Walk = CapsLock\n"
+    "A = F, Return, Mouse Right\n"
+    "B = Space, Backspace\n"
+    "X = G, H, Mouse Left\n"
+    "Y = E, T\n"
+    "L = Q, U\n"
+    "R = Left Shift\n"
+    "ZL = Tab, Z\n"
+    "ZR = R, B\n"
+    "Plus = Keypad Enter\n"
+    "Minus = C, V\n"
+    "DpadUp = 1, Up\n"
+    "DpadDown = 3, Down\n"
+    "DpadLeft = 4, Left\n"
+    "DpadRight = 2, Right\n"
+    "LeftStickClick = Left Ctrl\n"
+    "RightStickClick = Left Alt\n"
     "ItemLeft = Wheel Up\n"
     "ItemRight = Wheel Down\n"
     "\n"
@@ -1514,6 +1523,13 @@ static void append_missing_sections(const char *path, const char *seen) {
     if (o) fclose(o);
 }
 
+static void migrate_previous_keybind_defaults(void) {
+    for (int i = 0; i < BINDS; i++) {
+        if (!memcmp(g_config.binds[i], previous_upstream_binds[i], sizeof g_config.binds[i]))
+            memcpy(g_config.binds[i], default_binds[i], sizeof g_config.binds[i]);
+    }
+}
+
 #ifdef __ANDROID__
 // [HDR] UnclampedScene's default became Off on Android (HDR_SCENE_DEFAULT). An ini written before says On right under
 // the old "; Default: On" line: the template wrote that pair, not the player (it is not in the settings menu), so it is
@@ -1616,6 +1632,7 @@ void config_load(void) {
     }
 
     // Keep Auto/Desktop and file values, rather than persisting temporary environment overrides.
+    migrate_previous_keybind_defaults();
     render_auto = !g_config.render_w;
     config_store_loaded(&g_config);
     const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());

@@ -31,6 +31,7 @@ int main(int argc, char **argv) {
     fputs("; Keep this comment\r\n[Display]\r\nMode = Borderless Window\r\nResolution = Desktop\r\nRenderResolution = Auto\r\n"
           "AspectRatio = 21:9\r\nFOV = 1.1 ; camera comment\r\n"
           "[Anti-aliasing]\r\nSSAO = On\r\n"
+          "[Keybinds]\r\nA = Mouse Right\r\nB = Space\r\nX = Mouse Left\r\nY = R, Mouse Middle\r\n"
           "[Performance]\r\nFPS = 60\r\nFrameRate = 60\r\n[Monster HP]\r\nQuest101 = 0.6\r\nQuest102 = 1, 2, 3, 4\r\n"
           "[Upscaler]\r\nUpscaler = FSR4\r\nMethod = SGSR2\r\n"  // (FSR 4's old line is ignored and kept like any unknown line)
           "[Future section]\r\nFutureOption = preserve-me", f);
@@ -47,6 +48,7 @@ int main(int argc, char **argv) {
     assert(g_config.width == 900 && fabsf(g_config.fov - 1.6f) < 0.001f);
     assert(c.hp.quests == 2 && c.language == 0 && c.button_icons == 0);
     assert(c.ssao == 1);
+    assert(c.binds[BIND_A][0] == SDL_SCANCODE_F && c.binds[BIND_A][1] == SDL_SCANCODE_RETURN);
     assert(!config_restart_required(&c)); // Raw Auto/Desktop survives environment resolution.
     assert(fabsf(config_live_fov()-1.6f)<0.001f && fabsf(config_live_fps()-144.5f)<0.001f);
     Config volume_only=c; volume_only.volume=35;
@@ -252,10 +254,11 @@ int main(int argc, char **argv) {
     fsr_saved.fsr=0;assert(config_save(&fsr_saved,error,sizeof error));
     assert(config_live_msaa()==1 && config_live_fxaa()==0); // Remains active until restart.
     g_config=initial;config_load();assert(config_live_msaa()==8 && config_live_fxaa()==1);
-    // [Keybinds]: SDL's key names, the mouse's, Comma for ','; up to two or None; the recomp's own keys refused
+    // [Keybinds]: SDL's key names, the mouse's, Comma for ','; up to three or None; the recomp's own keys refused
     Config keys = config_editable();
-    assert(keys.binds[BIND_X][0] == KEY_MOUSE + SDL_BUTTON_LEFT && keys.binds[BIND_PLUS][1] == SDL_SCANCODE_KP_ENTER);
-    assert(config_live_bind(BIND_MOVE_UP, 0) == SDL_SCANCODE_W && config_live_bind(BIND_A, 0) == KEY_MOUSE + SDL_BUTTON_RIGHT);
+    assert(keys.binds[BIND_X][0] == SDL_SCANCODE_G && keys.binds[BIND_X][2] == KEY_MOUSE + SDL_BUTTON_LEFT);
+    assert(keys.binds[BIND_PLUS][0] == SDL_SCANCODE_KP_ENTER);
+    assert(config_live_bind(BIND_MOVE_UP, 0) == SDL_SCANCODE_W && config_live_bind(BIND_A, 0) == SDL_SCANCODE_F);
     const ConfigSetting *bind_b = config_bind_setting(BIND_B);
     assert(bind_b && !strcmp(bind_b->key, "B") && config_setting("leftstickclick") == config_bind_setting(BIND_LSTICK));
     char value[256];
@@ -266,7 +269,7 @@ int main(int argc, char **argv) {
         Config wheel = keys;
         assert(config_editable().binds[BIND_ITEM_LEFT][0] == KEY_WHEEL_UP && !config_editable().binds[BIND_ITEM_LEFT][1]);
         assert(config_editable().binds[BIND_ITEM_RIGHT][0] == KEY_WHEEL_DOWN);
-        assert(config_editable().binds[BIND_Y][1] == KEY_MOUSE + SDL_BUTTON_MIDDLE);
+        assert(config_editable().binds[BIND_Y][0] == SDL_SCANCODE_E && config_editable().binds[BIND_Y][1] == SDL_SCANCODE_T);
         assert(config_setting("itemleft") == config_bind_setting(BIND_ITEM_LEFT));
         assert(config_parse(bind_b, "wheel down, Mouse 4", &wheel) && wheel.binds[BIND_B][0] == KEY_WHEEL_DOWN &&
                wheel.binds[BIND_B][1] == KEY_MOUSE + SDL_BUTTON_X1);
@@ -274,15 +277,16 @@ int main(int argc, char **argv) {
     }
     Config parsed = keys;
     assert(!config_parse(bind_b, "F12", &keys) && !config_parse(bind_b, "Escape", &keys) && !config_parse(bind_b, ",", &keys));
-    assert(!config_parse(bind_b, "A, B, C", &keys) && !config_parse(bind_b, "NoSuchKey", &keys));
+    assert(!config_parse(bind_b, "NoSuchKey", &keys));
     assert(!memcmp(keys.binds, parsed.binds, sizeof keys.binds));  // (a value it doesn't take leaves the keys alone)
+    assert(config_parse(bind_b, "A, B, C", &keys));
     assert(config_parse(bind_b, "None", &keys) && !keys.binds[BIND_B][0] && !keys.binds[BIND_B][1]);
     config_format(bind_b, &keys, value, sizeof value); assert(!strcmp(value, "None"));
     keys.binds[BIND_B][0] = SDL_SCANCODE_F;
     assert(config_save(&keys, error, sizeof error) && config_live_bind(BIND_B, 0) == SDL_SCANCODE_F);
     // A mod's keys for a row (forge_input_setKeybind): over the settings' while set, the settings' kept; NULL: theirs again
     int mod_keys[BIND_KEYS] = {0};
-    assert(!config_parse_keys("F12", mod_keys) && !config_parse_keys("A, B, C", mod_keys));
+    assert(!config_parse_keys("F12", mod_keys) && config_parse_keys("A, B, C", mod_keys));
     assert(config_parse_keys("Left Ctrl, Q", mod_keys) && mod_keys[0] == SDL_SCANCODE_LCTRL && mod_keys[1] == SDL_SCANCODE_Q);
     config_format_keys(mod_keys, value, sizeof value); assert(!strcmp(value, "Left Ctrl, Q"));
     assert(!config_mod_bound(BIND_B));
@@ -292,13 +296,13 @@ int main(int argc, char **argv) {
     assert(!config_mod_bound(BIND_B) && config_live_bind(BIND_B, 0) == SDL_SCANCODE_F);
     text = read_file(path);
     // (the section added to the file has the platform's line ends)
-    assert((strstr(text, "\nB = F\r\n") || strstr(text, "\nB = F\n")) && strstr(text, "\nPlus = Return, Keypad Enter"));
+    assert((strstr(text, "\nB = F\r\n") || strstr(text, "\nB = F\n")) && strstr(text, "\nPlus = Keypad Enter"));
     free(text);
     bad = keys; bad.binds[BIND_A][1] = SDL_SCANCODE_F1; assert(!config_save(&bad, error, sizeof error));
     bad = keys; bad.binds[BIND_A][1] = KEY_MOUSE + 9; assert(!config_save(&bad, error, sizeof error));
     g_config = initial; config_load();
     assert(config_editable().binds[BIND_B][0] == SDL_SCANCODE_F && !config_editable().binds[BIND_B][1]);
-    assert(config_editable().binds[BIND_RSTICK][1] == SDL_SCANCODE_RALT);
+    assert(config_editable().binds[BIND_RSTICK][0] == SDL_SCANCODE_LALT && !config_editable().binds[BIND_RSTICK][1]);
     remove(path);
     // A new player (no file yet): the menu in the system's language, when the menu has it, written to the new file;
     // a file that is there keeps its own (English above, with no Language line)
