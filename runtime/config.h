@@ -53,6 +53,7 @@ typedef struct {
     int vsync;                // VSYNC_*: Off (immediate), On = Low latency (mailbox), Smooth (FIFO, every frame shown)
     int msaa;                 // samples of the 3D scene: 1 (off), 2, 4, 8
     int fxaa;                 // the game's own FXAA pass: 1 on, 0 off
+    int ssao;                 // presentation-time screen-space ambient occlusion: 1 on, 0 off
     int face_buttons;         // FACE_*: controller face buttons by position (the Switch layout) or by their labels
     int stick_deadzone[2];    // [Controls] Left/RightStickDeadzone: the tilt (percent) a controller's stick starts at
                               // (runtime/host_input.c); 39 is the game's own

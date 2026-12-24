@@ -1181,6 +1181,10 @@ void host_input_event(const SDL_Event *e) {
                 g_burst_left = 8;
             } else if (e->key.scancode == SDL_SCANCODE_F10) {
                 g_dump_request = 2;  // (debug) every render pass of the next 2 frames, as "dump 2"
+            } else if (e->key.scancode == SDL_SCANCODE_F6) {
+                g_config.ssao = !g_config.ssao;
+                keys[SDL_SCANCODE_F6] = false;
+                LOG("[input] F6: SSAO %s\n", g_config.ssao ? "on" : "off");
             } else if (e->key.scancode == SDL_SCANCODE_F7) {  // MSAA off / 2x / 4x / 8x (to compare; the settings set it)
                 void vk_cycle_msaa(void);
                 vk_cycle_msaa();

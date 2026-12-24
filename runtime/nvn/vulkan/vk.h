@@ -197,6 +197,8 @@ void renderer_mark_gpu_owned(NvnTexture *t);
 void renderer_mark_dynamic(NvnTexture *t);  // its CPU-written contents change often: checked every frame
 // View of t (optionally through an NVN texture view) for rendering or sampling.
 VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype);
+VkImageView vk_present_depth(uint32_t *width, uint32_t *height);
+void vk_present_depth_forget(NvnTexture *t);
 VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uint32_t lv0, uint32_t nlv, uint32_t ly0,
                           uint32_t nly, VkComponentMapping sw, VkImageAspectFlags aspect);
 VkImageView vk_dummy_view(int textype);

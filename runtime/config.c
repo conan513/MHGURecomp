@@ -3,6 +3,7 @@
 // deleting it resets everything; keys that are missing or not understood keep their defaults (the log says which).
 //   MHGU_CONFIG=<path>   another settings file
 //   MHGU_WINDOW=WxH      windowed at that size, MHGU_RENDER=WxH  3D resolution, MHGU_MSAA=1|2|4|8, MHGU_FXAA=0|1,
+//                        MHGU_SSAO=0|1,
 //                        MHGU_RT16=0|1 (SmoothGradients), MHGU_FIX_KERNING=0|1, MHGU_BOLD_TEXT=0|1, MHGU_HDR=0|1,
 //                        MHGU_PAD_POSITIONAL=0|1, MHGU_COMPAT=0|1, MHGU_DECK_FIXES=0|1|2 (test runs; override the file)
 #include <ctype.h>
@@ -65,6 +66,7 @@
     .msaa = 1,                                                                                      \
     .fxaa = FXAA_DEFAULT,                                                                           \
     .fxaa_mode = FXAA_ORIGINAL,                                                                     \
+    .ssao = 0,                                                                                      \
     /* [Upscaler] */                                                                                \
     .fsr = 0,                                                                                       \
     .fsr_quality = FSR_NATIVE,                                                                      \
@@ -238,6 +240,10 @@ static const char DEFAULT_INI[] =
     "; Original, 3_11\n"
     "; Default: Original\n"
     "FXAAMode = Original\n"
+    "\n"
+    "; Subtle screen-space contact shadows. Requires scene depth and may reduce performance.\n"
+    "; Default: Off\n"
+    "SSAO = Off\n"
     "\n"
     "[Upscaler]\n"
     "; Temporal upscaling\n"
@@ -995,6 +1001,7 @@ const ConfigSetting g_settings[] = {
     {"Anti-aliasing", "MSAA", SET_CHOICE, F(msaa), 0, 0, 0, "Off|none|0|1|1x,2x|2,4x|4,8x|8", msaa_values, false, ERR_MISC},
     ON_OFF("Anti-aliasing", "FXAA", fxaa, false),
     {"Anti-aliasing", "FXAAMode", SET_CHOICE, F(fxaa_mode), 0, 0, 0, "Original,3_11", NULL, false, ERR_MISC},
+    ON_OFF("Anti-aliasing", "SSAO", ssao, false),
     ON_OFF("Upscaler", "FSR", fsr, true),
     {"Upscaler", "Method", SET_CHOICE, F(upscaler_method), 0, 0, 0, "FSR3|fsr|fsr3,SGSR2|sgsr2", NULL, true, ERR_UPSCALER},
     {"Upscaler", "FSRQuality", SET_CHOICE, F(fsr_quality), 0, 0, 0,
@@ -1622,6 +1629,7 @@ void config_load(void) {
     if (getenv("MHGU_HIDDEN")) g_config.display_mode = DISPLAY_WINDOWED;
     if ((e = getenv("MHGU_MSAA"))) g_config.msaa = atoi(e) >= 8 ? 8 : atoi(e) >= 4 ? 4 : atoi(e) >= 2 ? 2 : 1;
     if ((e = getenv("MHGU_FXAA"))) g_config.fxaa = atoi(e) != 0;
+    if ((e = getenv("MHGU_SSAO"))) g_config.ssao = atoi(e) != 0;
     if ((e = getenv("MHGU_AF"))) g_config.aniso = atoi(e) >= 16 ? 16 : atoi(e) >= 8 ? 8 : atoi(e) >= 4 ? 4 : atoi(e) >= 2 ? 2 : 1;
     if ((e = getenv("MHGU_RT16"))) g_config.smooth_gradients = atoi(e) != 0;
     if ((e = getenv("MHGU_FIX_KERNING"))) g_config.fix_kerning = atoi(e) != 0;
@@ -1766,11 +1774,12 @@ void config_load(void) {
     config_runtime_init(&g_config);
 
     static const char *const modes[] = {"windowed", "fullscreen", "borderless"};
-    LOG("[config] %s: %s %dx%d, 3D %dx%d (shape %.3f, FOV x%.2f, HUD %.3f wide), %d fps, vsync %s, MSAA %dx, FXAA %s, AF %dx, "
+    LOG("[config] %s: %s %dx%d, 3D %dx%d (shape %.3f, FOV x%.2f, HUD %.3f wide), %d fps, vsync %s, MSAA %dx, FXAA %s, SSAO %s, AF %dx, "
         "face buttons by %s, controller %s in the background\n", path, modes[g_config.display_mode], g_config.width,
         g_config.height, g_config.render_w, g_config.render_h, g_render_aspect, g_fov_scale, g_ui_anchor_aspect,
         g_config.fps, g_config.vsync == VSYNC_SMOOTH ? "smooth" : g_config.vsync ? "low latency" : "off",
-        g_config.msaa, g_config.fxaa ? "on" : "off", g_config.aniso, g_config.face_buttons == FACE_LABEL ? "label" : "position",
+        g_config.msaa, g_config.fxaa ? "on" : "off", g_config.ssao ? "on" : "off", g_config.aniso,
+        g_config.face_buttons == FACE_LABEL ? "label" : "position",
         g_config.background_input ? "on" : "off");
     const HpScale *hp = &g_config.hp;
     LOG("[config] monster HP in Hub quests: x%.2f / %.2f / %.2f / %.2f for 1-4 hunters, %d quest(s) set apart\n",

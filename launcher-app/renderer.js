@@ -61,7 +61,7 @@ const controlIslands = [{
 const categoryFields = {
   display: ['mode', 'resolution', 'renderResolution', 'aspectRatio', 'fov', 'uiAnchor'],
   graphics: [
-    'msaa', 'fxaa', 'fxaaMode', 'fsr', 'fsrQuality', 'fsrSharpness',
+    'msaa', 'fxaa', 'fxaaMode', 'ssao', 'fsr', 'fsrQuality', 'fsrSharpness',
     'fsrObjectMotion', 'fsrReactive', 'fsrAnimSurf', 'drawDistance', 'smoothGradients',
     'anisotropicFiltering', 'fixKerning', 'fixWalkCycle', 'boldText', 'compatibilityMode',
     'upscalerMethod', 'showFps', 'showBattery', 'showTemperature', 'fps', 'vsync',
@@ -142,6 +142,7 @@ const fieldInfo = {
   msaa: { label: 'MSAA', kind: 'select', options: ['Off', '2x', '4x', '8x'], help: 'Multisample anti-aliasing.' },
   fxaa: { label: 'FXAA', kind: 'toggle', help: 'A lightweight post-processing anti-aliasing pass.' },
   fxaaMode: { label: 'FXAA mode', kind: 'select', options: ['Original', { label: '3.11', value: '3_11' }] },
+  ssao: { label: 'SSAO', kind: 'toggle', help: 'Saját screen-space ambient occlusion a jelenet mélységpufferéből. Kapcsolja ki, ha túl sötét vagy lassú.' },
   smoothGradients: { label: 'Smooth gradients', kind: 'toggle', help: 'Uses higher-precision color for dark skies and soft glows; may cost GPU time.' },
   anisotropicFiltering: { label: 'Anisotropic filtering', kind: 'select', options: ['Off', '2x', '4x', '8x', '16x'], help: 'Improve texture sharpness at oblique viewing angles.' },
   fixKerning: { label: 'Text kerning and spacing', kind: 'toggle', help: 'Keep game text spacing even and apply kerning.' },

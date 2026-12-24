@@ -409,6 +409,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(msaa);
     SAME(fxaa);
     SAME(fxaa_mode);
+    SAME(ssao);
     SAME(face_buttons);
     SAME(stick_deadzone[0]);
     SAME(stick_deadzone[1]);
@@ -2841,6 +2842,7 @@ std::vector<Row> main_rows() {
                 r.back().enabled = false;
                 r.back().value = tr("Off (FSR)");
             }
+            add_bool(r, "ssao", "SSAO", &c.ssao, ini("SSAO"));
         }
         add_choice(r, "fxaamode", "FXAA mode", c.fxaa_mode, {tr("Original"), "3.11"}, [](int v) { c.fxaa_mode = v; },
                    ini("FXAAMode"));

@@ -1232,6 +1232,8 @@ static float uf11(uint32_t v, int mbits) {  // unsigned small float: 5-bit expon
 
 // (the pass's own colour target 0: st.rt already names the next pass's targets when this one ends)
 static NvnTexture *dump_tex, *dump_depth;
+static NvnTexture *present_depth;
+static uint64_t present_depth_area;
 static uint32_t dump_lv, dump_ly;
 
 static void dump_pass(void) {
@@ -4908,6 +4910,13 @@ static void draw(CmdRec *r, bool indexed) {
     if (g_vk_steps) vk_step_draw_(pr->chash, use_index ? icount : count, inst);
     if (!use_index) vkCmdDraw(cb, count, inst, first, base_inst);
     else vkCmdDrawIndexed(cb, icount, inst, 0, base_vertex, base_inst);
+    if (k.depth_write && st.rt.depth && st.rt.ncolor && st.rt.color[0]) {
+        uint64_t area = (uint64_t)st.rt.depth->width * st.rt.depth->height;
+        if (area >= present_depth_area) {
+            present_depth = st.rt.depth;
+            present_depth_area = area;
+        }
+    }
     if (k.depth_write) grass_shadow_drawn(r, indexed, prog_fs_hash(pr));  // (tall grass: its main pass, grass_depth_laid)
     stat_draws++;
     if (g_fsr_objvel && pr->fsrcap && (k.depth_write || (k.depth_test && pr->vi->cbuf_dynamic)) && inst == 1 && pass_samples == 1) {
@@ -5186,6 +5195,28 @@ VkRenderPass vk_window_pass(void);
 static VkPipelineLayout present_layout;
 static VkDescriptorSetLayout present_set_layout;
 
+VkImageView vk_present_depth(uint32_t *width, uint32_t *height) {
+    NvnTexture *t = present_depth;
+    present_depth = NULL;
+    present_depth_area = 0;
+    if (!g_config.ssao || !t || !t->backend) return VK_NULL_HANDLE;
+    TexBackend *b = t->backend;
+    if (!(b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || !b->width || !b->height) return VK_NULL_HANDLE;
+    vk_ms_resolve(b);
+    VkImageView view = vk_view(t, NULL, false, false, TEXTYPE_2D);
+    if (!view) return VK_NULL_HANDLE;
+    *width = b->width;
+    *height = b->height;
+    return view;
+}
+
+void vk_present_depth_forget(NvnTexture *t) {
+    if (present_depth == t) {
+        present_depth = NULL;
+        present_depth_area = 0;
+    }
+}
+
 // PRESENT_COMPOSE: the HDR picture from a graded frame (BT.2020, hdr.c) into the composition image as BT.709 (signed:
 // colours outside BT.709 kept), where the overlay is drawn over it in BT.709. PRESENT_OUT: straight into the HDR10 /
 // scRGB window image (vk_present_draw_hdr). rp: the render pass it is drawn in.
@@ -5197,8 +5228,10 @@ static VkPipeline present_pipeline(int kind, VkRenderPass rp) {
     VkPipeline *p = &pp[kind];
     VkRenderPass *made_for = &made[kind];
     if (!present_layout) {
-        VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
-        VkDescriptorSetLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
+        VkDescriptorSetLayoutBinding b[2] = {
+            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+            {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL}};
+        VkDescriptorSetLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 2, .pBindings = b};
         VK_CHECK(vkCreateDescriptorSetLayout(g_vk.dev, &li, NULL, &present_set_layout));
         VkPushConstantRange r = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 64};
         VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
@@ -5244,22 +5277,28 @@ static VkImageView raw_view(TexBackend *b) {
 }
 
 // Inside the window image's render pass (device.c): the game image into (vx, vy, vw, vh).
-void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh) {
+void vk_present_draw(VkCommandBuffer cb, TexBackend *b, VkImageView depth, float vx, float vy, float vw, float vh) {
     if (!b || !b->image || (b->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) return;
     bool hdr = vk_hdr_presented_bt2020();
     VkPipeline p = present_pipeline(hdr ? PRESENT_COMPOSE : PRESENT_SDR, vk_window_pass());
     VkDescriptorSet ds = vk_alloc_set(present_set_layout);
-    VkDescriptorImageInfo ii = {vk_default_sampler(true), raw_view(b), VK_IMAGE_LAYOUT_GENERAL};
-    VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = 1,
-                              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
-    vkUpdateDescriptorSets(g_vk.dev, 1, &w, 0, NULL);
+    VkDescriptorImageInfo ii[2] = {
+        {vk_default_sampler(true), raw_view(b), VK_IMAGE_LAYOUT_GENERAL},
+        {vk_default_sampler(false), depth ? depth : vk_dummy_view(TEXTYPE_2D), VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[2] = {
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[0]},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 1, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[1]}};
+    vkUpdateDescriptorSets(g_vk.dev, 2, w, 0, NULL);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout, 0, 1, &ds, 0, NULL);
     VkViewport vp = {vx, vy, vw, vh, 0, 1};
     vkCmdSetViewport(cb, 0, 1, &vp);
-    float pv[12] = {nvn_window_origin() == 0 ? 1.0f : 0.0f, 0, 0, 0, 0, 0, 1, 1,  // (flip, crop origin / size)
-                    hdr ? vk_hdr_gamma() : 0, 0, 0, 0};                       // (HDR: the intermediate's gamma)
-    vkCmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48, pv);
+    float pv[16] = {nvn_window_origin() == 0 ? 1.0f : 0.0f, 0, 0, 0, 0, 0, 1, 1,  // (flip, crop origin / size)
+                    hdr ? vk_hdr_gamma() : 0, 0, 0, 0,
+                    depth && g_config.ssao ? 1.0f : 0.0f, 8.0f, 50000.0f, 50.0f};
+    vkCmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 64, pv);
     vkCmdDraw(cb, 3, 1, 0, 0);
 }
 

@@ -445,6 +445,7 @@ static TexBackend *tex_backend(NvnTexture *t) {
 
 void backend_texture_destroyed(NvnTexture *t) {
     vk_lock();
+    vk_present_depth_forget(t);
     // The texture pools' slots still naming it are emptied: a real pool holds a copy of the descriptor, so the game may
     // finalize a texture whose slot a later draw still samples (an area change), and here that slot would point at freed
     // memory (0.17.6 report: a crash in upload_pending, a 2D slot turned 1D once the memory was reused). An empty slot
