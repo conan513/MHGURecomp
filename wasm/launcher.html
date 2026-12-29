@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MHGURecomp — Web Launcher</title>
+  <link rel="stylesheet" href="/launcher/launcher.css">
+</head>
+<body>
+  <div id="bg-layer"></div>
+  <div id="bg-vignette"></div>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img id="brand-logo" src="/assets/logo.webp" alt="MHGURecomp" onerror="this.style.display='none'">
+        <div class="brand-text">
+          <strong>MHGURecomp</strong>
+          <span>Wasm64 · WebGPU Launcher</span>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav-tabs">
+        <button class="nav-item active" data-tab="play" type="button">
+          <span class="nav-dot"></span>Indítás
+        </button>
+        <button class="nav-item" data-tab="graphics" type="button">
+          <span class="nav-dot"></span>Grafika &amp; Kép
+        </button>
+        <button class="nav-item" data-tab="patches" type="button">
+          <span class="nav-dot"></span>Recomp &amp; Patch-ek
+        </button>
+        <button class="nav-item" data-tab="controls" type="button">
+          <span class="nav-dot"></span>Irányítás &amp; Hang
+        </button>
+        <button class="nav-item" data-tab="mods" type="button">
+          <span class="nav-dot"></span>Modok <span class="nav-badge" id="nav-mod-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="tools" type="button">
+          <span class="nav-dot"></span>INI, Mentés &amp; Log
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="dirty-indicator" id="dirty-indicator">Minden mentve</div>
+        <button class="btn btn-secondary btn-block" id="btn-save" type="button">Beállítások mentése</button>
+        <button class="btn btn-play btn-block" id="btn-launch-side" type="button">Játék indítása</button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- TAB: PLAY -->
+      <section class="tab active" id="tab-play">
+        <div class="hero card">
+          <div class="hero-copy">
+            <div class="eyebrow">Monster Hunter Generations Ultimate · Natív böngészős port</div>
+            <h1>Készen állsz a vadászatra?</h1>
+            <p class="muted">
+              Minden beállítás, recomp patch és aktív mod automatikusan szinkronizálódik a Node.js szerverrel és
+              közvetlenül betöltődik a játék indulásakor (<code>mhgurecomp.ini</code> + <code>load_order.txt</code> + HTTP Range <code>206</code> RomFS overlay).
+            </p>
+            <div class="hero-actions">
+              <button class="btn btn-play btn-lg" id="btn-launch-main" type="button">▶ Játék indítása</button>
+              <a class="btn btn-secondary btn-lg" href="/play" target="_blank" rel="noopener">Új lapon ↗</a>
+            </div>
+          </div>
+          <div class="hero-stats" id="hero-checks"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h2>Gyors profilok</h2>
+            <p class="muted small">Egy kattintással beállítja a tipikus grafikai profilokat (a mentéshez nyomd meg a Mentés gombot vagy az Indítást).</p>
+            <div class="preset-grid">
+              <button class="preset" data-preset="vanilla" type="button">
+                <strong>Eredeti (Switch)</strong>
+                <span>1920x1080, 30 FPS, effektek alap</span>
+              </button>
+              <button class="preset" data-preset="balanced" type="button">
+                <strong>Ajánlott</strong>
+                <span>1920x1080, 60 FPS, FXAA, Smooth</span>
+              </button>
+              <button class="preset" data-preset="high" type="button">
+                <strong>Magas minőség</strong>
+                <span>1920x1080, 60 FPS, AF 16x, SSAO*</span>
+              </button>
+              <button class="preset" data-preset="fast" type="button">
+                <strong>Gyors / Laptop</strong>
+                <span>1280x720, 60 FPS, FXAA ki, MSAA ki</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Szerver &amp; útvonalak</h2>
+            <div class="info-list" id="server-info">
+              <div class="info-row"><span>Betöltés…</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: GRAPHICS -->
+      <section class="tab" id="tab-graphics">
+        <div class="section-head">
+          <div>
+            <h1>Grafika &amp; Kép</h1>
+            <p class="muted">Megjelenítés, élsimítás, upscaler és HDR beállítások (<code>mhgurecomp.ini</code>).</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Kijelző &amp; Kamera</h2>
+          <div class="form-grid">
+            <label class="field">
+              <span>Megjelenítési mód</span>
+              <select data-ini="Display.Mode">
+                <option value="Borderless">Borderless</option>
+                <option value="Fullscreen">Fullscreen</option>
+                <option value="Windowed">Windowed</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Ablak / Képernyő felbontás</span>
+              <select data-ini="Display.Resolution">
+                <option value="1280x720">1280x720</option>
+                <option value="1600x900">1600x900</option>
+                <option value="1920x1080">1920x1080</option>
+                <option value="2560x1440">2560x1440</option>
+                <option value="3440x1440">3440x1440</option>
+                <option value="3840x2160">3840x2160</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>3D Render felbontás</span>
+              <select data-ini="Display.RenderResolution">
+                <option value="Auto">Auto</option>
+                <option value="1280x720">1280x720</option>
+                <option value="1600x900">1600x900</option>
+                <option value="1920x1080">1920x1080</option>
+                <option value="2560x1440">2560x1440</option>
+                <option value="3840x2160">3840x2160</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Képarány</span>
+              <select data-ini="Display.AspectRatio">
+                <option value="Auto">Auto</option>
+                <option value="16:9">16:9</option>
+                <option value="16:10">16:10</option>
+                <option value="21:9">21:9</option>
+                <option value="32:9">32:9</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>FOV szorzó (<output id="out-fov">1.00</output>)</span>
+              <input type="range" min="0.5" max="2" step="0.05" data-ini="Display.FOV" data-out="out-fov">
+            </label>
+            <label class="field">
+              <span>HUD igazítás (széles kijelzőn)</span>
+              <select data-ini="Display.UIAnchor">
+                <option value="Center">Center</option>
+                <option value="21:9">21:9</option>
+                <option value="32:9">32:9</option>
+                <option value="Edges">Edges</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h2>Élsimítás &amp; Részletesség</h2>
+            <p class="muted small">* A Vulkan-specifikus effektek (MSAA, SSAO, FSR, HDR) elmentődnek az INI-be, így desktopon és jövőbeli WebGPU támogatásnál azonnal élnek.</p>
+            <div class="form-grid">
+              <label class="field">
+                <span>MSAA*</span>
+                <select data-ini="Anti-aliasing.MSAA">
+                  <option value="Off">Off</option>
+                  <option value="2x">2x</option>
+                  <option value="4x">4x</option>
+                  <option value="8x">8x</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>FXAA Mód</span>
+                <select data-ini="Anti-aliasing.FXAAMode">
+                  <option value="Original">Original</option>
+                  <option value="3_11">3_11</option>
+                </select>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Anti-aliasing.FXAA">
+                <span>FXAA (játék saját élsimítása)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Anti-aliasing.SSAO">
+                <span>SSAO (Screen-Space AO)*</span>
+              </label>
+              <label class="field">
+                <span>Anizotróp szűrés</span>
+                <select data-ini="Graphics.AnisotropicFiltering">
+                  <option value="Off">Off</option>
+                  <option value="2x">2x</option>
+                  <option value="4x">4x</option>
+                  <option value="8x">8x</option>
+                  <option value="16x">16x</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>NPC látótáv (<output id="out-dd">1.0</output>)</span>
+                <input type="range" min="0" max="5" step="0.25" data-ini="Graphics.DrawDistance" data-out="out-dd">
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Graphics.SmoothGradients">
+                <span>SmoothGradients (16-bit RT)*</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Upscaler (FSR 3.1 / SGSR2)* &amp; HDR*</h2>
+            <div class="form-grid">
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Upscaler.FSR">
+                <span>Upscaler engedélyezése*</span>
+              </label>
+              <label class="field">
+                <span>Módszer</span>
+                <select data-ini="Upscaler.Method">
+                  <option value="FSR3">FSR3</option>
+                  <option value="SGSR2">SGSR2</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Minőség</span>
+                <select data-ini="Upscaler.FSRQuality">
+                  <option value="NativeAA">NativeAA</option>
+                  <option value="Quality">Quality</option>
+                  <option value="Balanced">Balanced</option>
+                  <option value="Performance">Performance</option>
+                  <option value="UltraPerformance">UltraPerformance</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Élesség (<output id="out-sharp">0.80</output>)</span>
+                <input type="range" min="0" max="1" step="0.05" data-ini="Upscaler.Sharpness" data-out="out-sharp">
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="HDR.HDR">
+                <span>HDR kimenet*</span>
+              </label>
+              <label class="field">
+                <span>Tone Mapper</span>
+                <select data-ini="HDR.ToneMapper">
+                  <option value="RenoDRT">RenoDRT</option>
+                  <option value="Vanilla">Vanilla</option>
+                  <option value="None">None</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>HDR Peak (nits)</span>
+                <input type="number" min="80" max="10000" step="10" data-ini="HDR.PeakBrightness">
+              </label>
+              <label class="field">
+                <span>Bloom %</span>
+                <input type="number" min="0" max="100" step="5" data-ini="HDR.Bloom">
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: RECOMP & CUSTOM PATCHES -->
+      <section class="tab" id="tab-patches">
+        <div class="section-head">
+          <div>
+            <h1>Recomp &amp; Saját Patch-ek</h1>
+            <p class="muted">A MHGURecomp beépített javításai, a saját kényelmi/gameplay patch-ek és a Web/Wasm opciók.</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h2>Teljesítmény &amp; Futás</h2>
+            <div class="form-grid">
+              <label class="field">
+                <span>FPS limit</span>
+                <select data-ini="Performance.FPS">
+                  <option value="30">30</option>
+                  <option value="45">45</option>
+                  <option value="60">60</option>
+                  <option value="90">90</option>
+                  <option value="120">120</option>
+                  <option value="144">144</option>
+                  <option value="240">240</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>VSync</span>
+                <select data-ini="Performance.VSync">
+                  <option value="Off">Off</option>
+                  <option value="On">On (Low latency)</option>
+                  <option value="Smooth">Smooth (FIFO)</option>
+                </select>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Performance.ShowFPS">
+                <span>FPS számláló megjelenítése</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Performance.ShaderPrewarm">
+                <span>Shader előfordítás (Prewarm)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Performance.JIT">
+                <span>JIT (gyorsított plugin/cheat kód)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Graphics.CompatibilityMode">
+                <span>Kompatibilitási mód</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Web / Wasm Launcher Patch-ek</h2>
+            <p class="muted small">Böngészős viselkedés a <code>/play</code> oldalon (<code>wasm-launcher.json</code>).</p>
+            <div class="form-grid">
+              <label class="toggle">
+                <input type="checkbox" data-launcher-bool="keepFullscreenOnMovie">
+                <span>Fullscreen megtartása videó alatt</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-launcher-bool="autoFullscreenOnPlay">
+                <span>Automatikus fullscreen indításkor</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-launcher-bool="skipIntroMovies">
+                <span>Intro / cutscene videók kihagyása</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-launcher-bool="showLogByDefault">
+                <span>Élő log panel nyitva induljon</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-launcher-bool="startMuted">
+                <span>Videók némítva induljanak</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-launcher-bool="openInNewTab">
+                <span>Indítás mindig új böngészőlapon</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h2>Recomp QoL &amp; UI Patch-ek</h2>
+            <div class="form-grid">
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Graphics.FixKerning">
+                <span>FixKerning (egyenletes szövegtávolság)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Graphics.FixWalkCycle">
+                <span>FixWalkCycle (sima falu-séta animáció)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Graphics.BoldText">
+                <span>BoldText (vastagabb eredeti betűk)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Controls.KeyboardPrompts">
+                <span>KeyboardPrompts (billentyűzet ikonok)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Quest Rewards.HoldASend">
+                <span>HoldASend (gyors loot átvitel)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Controls.TitleBackExit">
+                <span>TitleBackExit (B gomb kilépés a főmenüből)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Controls.MenuChord">
+                <span>MenuChord (+ / - egyszerre: menü)</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Bonus Content.BonusContent">
+                <span>Ingyenes bónusz/DLC tartalom</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Village / Hub &amp; Szörny HP Skálázás</h2>
+            <div class="form-grid">
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Village Quests.VillageQuestsInHub">
+                <span>Village küldetések a Hub pultnál (L/R)</span>
+              </label>
+              <label class="field">
+                <span>Village-in-Hub HP szorzó (<output id="out-vhp">1.50</output>x)</span>
+                <input type="range" min="1" max="5" step="0.1" data-ini="Village Quests.HubHP" data-out="out-vhp">
+              </label>
+              <label class="field">
+                <span>1 vadász HP (<output id="out-hp1">1.00</output>x)</span>
+                <input type="range" min="0.5" max="4" step="0.05" data-ini="Monster HP.1Player" data-out="out-hp1">
+              </label>
+              <label class="field">
+                <span>2 vadász HP (<output id="out-hp2">1.00</output>x)</span>
+                <input type="range" min="0.5" max="4" step="0.05" data-ini="Monster HP.2Players" data-out="out-hp2">
+              </label>
+              <label class="field">
+                <span>3 vadász HP (<output id="out-hp3">1.00</output>x)</span>
+                <input type="range" min="0.5" max="4" step="0.05" data-ini="Monster HP.3Players" data-out="out-hp3">
+              </label>
+              <label class="field">
+                <span>4 vadász HP (<output id="out-hp4">1.00</output>x)</span>
+                <input type="range" min="0.5" max="4" step="0.05" data-ini="Monster HP.4Players" data-out="out-hp4">
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Multiplayer.ShareUrgentCredit">
+                <span>Urgent quest kredit megosztása</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Multiplayer.ShareDeviantCredit">
+                <span>Deviant quest kredit megosztása</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Multiplayer.SyncSmallMonsters">
+                <span>Kis szörnyek szinkronizálása</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Multiplayer.LagCompensation">
+                <span>Találati lag-kompenzáció</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: CONTROLS & AUDIO -->
+      <section class="tab" id="tab-controls">
+        <div class="section-head">
+          <div>
+            <h1>Irányítás &amp; Hang</h1>
+            <p class="muted">Kontroller, egér-kamera és audio kimenet beállítások.</p>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h2>Kontroller &amp; Egér</h2>
+            <div class="form-grid">
+              <label class="field">
+                <span>Face buttons (A/B/X/Y)</span>
+                <select data-ini="Controls.FaceButtons">
+                  <option value="Position">Position (Switch layout)</option>
+                  <option value="Label">Label (Xbox feliratok)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Combo input window</span>
+                <select data-ini="Controls.ComboInputWindow">
+                  <option value="Lenient">Lenient</option>
+                  <option value="Strict">Strict</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Bal kar holtjáték (<output id="out-ldz">39</output>%)</span>
+                <input type="range" min="0" max="90" step="1" data-ini="Controls.LeftStickDeadzone" data-out="out-ldz">
+              </label>
+              <label class="field">
+                <span>Jobb kar holtjáték (<output id="out-rdz">39</output>%)</span>
+                <input type="range" min="0" max="90" step="1" data-ini="Controls.RightStickDeadzone" data-out="out-rdz">
+              </label>
+              <label class="field">
+                <span>Egér érzékenység X (<output id="out-msx">1.00</output>)</span>
+                <input type="range" min="0.1" max="4" step="0.05" data-ini="Mouse.MouseSensitivity" data-out="out-msx">
+              </label>
+              <label class="field">
+                <span>Egér érzékenység Y (<output id="out-msy">1.00</output>)</span>
+                <input type="range" min="0.1" max="4" step="0.05" data-ini="Mouse.MouseSensitivityY" data-out="out-msy">
+              </label>
+              <label class="field">
+                <span>Egér simítás (<output id="out-msmooth">0.00</output>)</span>
+                <input type="range" min="0" max="0.9" step="0.05" data-ini="Mouse.MouseSmoothing" data-out="out-msmooth">
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Mouse.MouseInvertY">
+                <span>Egér Y invertálás</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Mouse.MenuMouse">
+                <span>Egér mutató a menükben</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Controls.StickCameraSmoothing">
+                <span>Jobb kar kamera simítás</span>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Controls.BackgroundInput">
+                <span>Kontroller háttérben is aktív</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Hang &amp; Nyelv</h2>
+            <div class="form-grid">
+              <label class="field">
+                <span>Fő hangerő (<output id="out-vol">100</output>%)</span>
+                <input type="range" min="0" max="100" step="1" data-ini="Audio.Volume" data-out="out-vol">
+              </label>
+              <label class="field">
+                <span>Hang kimenet</span>
+                <select data-ini="Audio.Output">
+                  <option value="Stereo">Stereo</option>
+                  <option value="5.1">5.1</option>
+                </select>
+              </label>
+              <label class="toggle">
+                <input type="checkbox" data-ini-bool="Audio.MuteInBackground">
+                <span>Némítás háttérben</span>
+              </label>
+              <label class="field">
+                <span>Host menü nyelve</span>
+                <select data-ini="Application.Language">
+                  <option value="English">English</option>
+                  <option value="Spanish">Spanish</option>
+                  <option value="Chinese">Simplified Chinese</option>
+                  <option value="Korean">Korean</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Gomb ikonok (host)</span>
+                <select data-ini="Application.ButtonIcons">
+                  <option value="Xbox">Xbox</option>
+                  <option value="Switch">Switch</option>
+                  <option value="PlayStation">PlayStation</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: MODS -->
+      <section class="tab" id="tab-mods">
+        <div class="section-head">
+          <div>
+            <h1>Mod Kezelő</h1>
+            <p class="muted">
+              A <code>mods/</code> mappában lévő modok valós idejű <strong>RomFS HTTP Range overlay</strong>-ként és
+              <strong>ExeFS patch</strong>-ként (<code>.pchtxt</code>, <code>.ips</code>, <code>subsdk</code>) töltődnek be.
+              A lista <strong>alján lévő mod</strong> felülírja a felette lévőket.
+            </p>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-secondary" id="btn-mod-refresh" type="button">↻ Overlay frissítése</button>
+          </div>
+        </div>
+
+        <div class="card dropzone" id="mod-dropzone">
+          <div>
+            <strong>Mod hozzáadása (.zip vagy mappa)</strong>
+            <p class="muted small">Húzd ide a mod <code>.zip</code> fájlját, vagy válassz fájlt / mappát. A struktúra automatikusan felismerve: <code>romfs/</code>, <code>nativeNX/</code>, <code>exefs/</code>.</p>
+          </div>
+          <div class="row-actions">
+            <label class="btn btn-secondary">
+              .ZIP feltöltése
+              <input id="input-mod-zip" type="file" accept=".zip" hidden>
+            </label>
+            <label class="btn btn-secondary">
+              Mappa feltöltése
+              <input id="input-mod-dir" type="file" webkitdirectory directory multiple hidden>
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="mod-list-head">
+            <h2>Telepített modok (<span id="mod-total">0</span>)</h2>
+            <span class="muted small" id="mods-dir-label"></span>
+          </div>
+          <div id="mod-list" class="mod-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB: INI, SAVES & LOGS -->
+      <section class="tab" id="tab-tools">
+        <div class="section-head">
+          <div>
+            <h1>INI, Mentések &amp; Logok</h1>
+            <p class="muted">Közvetlen <code>mhgurecomp.ini</code> szerkesztő, mentés biztonsági mentés és élő böngésző napló.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="mod-list-head">
+            <h2>Nyers <code>mhgurecomp.ini</code></h2>
+            <div class="row-actions">
+              <button class="btn btn-secondary" id="btn-ini-reload" type="button">Újratöltés</button>
+              <button class="btn btn-primary" id="btn-ini-save" type="button">INI mentése</button>
+            </div>
+          </div>
+          <textarea id="raw-ini" spellcheck="false" placeholder="; mhgurecomp.ini még üres — az első mentés vagy indítás létrehozza."></textarea>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="mod-list-head">
+              <h2>Mentések (<code>save/</code>)</h2>
+              <label class="btn btn-secondary">
+                Fájl feltöltése
+                <input id="input-save-upload" type="file" multiple hidden>
+              </label>
+            </div>
+            <div id="save-list" class="info-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="mod-list-head">
+              <h2>Böngésző log (<code>browser.log</code>)</h2>
+              <div class="row-actions">
+                <button class="btn btn-secondary" id="btn-log-refresh" type="button">Frissítés</button>
+                <a class="btn btn-secondary" href="/api/log/download">Letöltés</a>
+                <button class="btn btn-danger" id="btn-log-clear" type="button">Törlés</button>
+              </div>
+            </div>
+            <pre id="launcher-log"></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast"></div>
+  <script src="/launcher/launcher.js"></script>
+</body>
+</html>

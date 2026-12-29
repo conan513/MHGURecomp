@@ -5,56 +5,99 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MHGURecomp — Wasm64 / WebGPU</title>
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --bg: #0b0d12;
+      --panel: #12161f;
+      --border: #252b3b;
+      --text: #e8ecf4;
+      --muted: #98a2b3;
+      --accent: #e5b84b;
+      --accent-2: #4ade80;
+    }
+    * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: #0f1115;
-      color: #e6e8ee;
+      background: var(--bg);
+      color: var(--text);
       display: flex;
       flex-direction: column;
       height: 100vh;
+      overflow: hidden;
     }
     header {
-      padding: 10px 16px;
-      border-bottom: 1px solid #242936;
+      padding: 8px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
-      gap: 16px;
+      gap: 12px;
       justify-content: space-between;
-      font-size: 14px;
+      font-size: 13px;
+      flex-shrink: 0;
     }
+    .hdr-left, .hdr-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .hdr-title {
+      font-weight: 700;
+      color: var(--accent);
+      white-space: nowrap;
+      letter-spacing: 0.02em;
+    }
+    .btn {
+      background: #1a2030;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .btn:hover { background: #232b40; border-color: #39445e; }
+    .btn.active { border-color: var(--accent); color: var(--accent); }
     #progress-wrap {
       flex: 1;
-      max-width: 340px;
-      height: 8px;
-      background: #1c2130;
+      min-width: 120px;
+      max-width: 280px;
+      height: 7px;
+      background: #1b2130;
       border-radius: 999px;
       overflow: hidden;
     }
     #progress-bar {
       width: 0%;
       height: 100%;
-      background: linear-gradient(90deg, #4b8bff, #5eead4);
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
       transition: width 120ms ease-out;
     }
-    #status { color: #9aa4b2; white-space: nowrap; }
+    #status { color: var(--muted); white-space: nowrap; font-size: 12px; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
     main {
       flex: 1;
       display: grid;
-      grid-template-columns: 1fr 400px;
+      grid-template-columns: 1fr;
       min-height: 0;
     }
+    main.with-log { grid-template-columns: 1fr 400px; }
     #canvas-wrap {
       position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #07080a;
+      background: #000;
       min-width: 0;
       min-height: 0;
       overflow: hidden;
-      padding: 8px;
     }
     #movie-video {
       position: fixed;
@@ -75,8 +118,8 @@
       display: none;
       padding: 8px 14px;
       border-radius: 999px;
-      background: rgba(15, 17, 21, 0.8);
-      color: #e6e8ee;
+      background: rgba(15, 17, 21, 0.82);
+      color: var(--text);
       font-size: 13px;
       pointer-events: none;
       border: 1px solid rgba(255, 255, 255, 0.18);
@@ -91,33 +134,41 @@
       outline: none;
     }
     #log {
+      display: none;
       margin: 0;
       padding: 12px;
       overflow: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 12px;
+      font-size: 11.5px;
       line-height: 1.45;
-      background: #13161d;
-      border-left: 1px solid #242936;
+      background: #0f131b;
+      border-left: 1px solid var(--border);
       white-space: pre-wrap;
       word-break: break-word;
     }
+    main.with-log #log { display: block; }
     @media (max-width: 900px) {
-      main { grid-template-columns: 1fr; grid-template-rows: 1fr 240px; }
-      #log { border-left: 0; border-top: 1px solid #242936; }
+      main.with-log { grid-template-columns: 1fr; grid-template-rows: 1fr 220px; }
+      #log { border-left: 0; border-top: 1px solid var(--border); }
     }
-    html:fullscreen header, html:fullscreen #log { display: none; }
-    html:fullscreen main { grid-template-columns: 1fr; }
-    html:fullscreen #canvas-wrap { padding: 0; }
+    html:fullscreen header, html:fullscreen #log { display: none !important; }
+    html:fullscreen main { grid-template-columns: 1fr !important; }
   </style>
 </head>
 <body>
   <header>
-    <strong>MHGURecomp — Wasm64 / WebGPU</strong>
-    <div id="progress-wrap"><div id="progress-bar"></div></div>
-    <span id="status">Indítás…</span>
+    <div class="hdr-left">
+      <a class="btn" href="/" title="Vissza a Launcherbe">← Launcher</a>
+      <span class="hdr-title">MHGURecomp WebGPU</span>
+      <div id="progress-wrap"><div id="progress-bar"></div></div>
+      <span id="status">Indítás…</span>
+    </div>
+    <div class="hdr-right">
+      <button class="btn" id="btn-log" type="button">Log</button>
+      <button class="btn" id="btn-fs" type="button">Teljes képernyő</button>
+    </div>
   </header>
-  <main>
+  <main id="main-grid">
     <div id="canvas-wrap">
       <canvas id="canvas" width="1280" height="720" tabindex="0"></canvas>
       <video id="movie-video" playsinline preload="auto"></video>
@@ -126,9 +177,30 @@
     <pre id="log"></pre>
   </main>
   <script>
+    const mainGrid = document.getElementById('main-grid');
     const statusEl = document.getElementById('status');
     const logEl = document.getElementById('log');
     const barEl = document.getElementById('progress-bar');
+    const btnLog = document.getElementById('btn-log');
+    const btnFs = document.getElementById('btn-fs');
+
+    let launcherCfg = {
+      autoFullscreenOnPlay: false,
+      keepFullscreenOnMovie: true,
+      skipIntroMovies: false,
+      showLogByDefault: false,
+      startMuted: false,
+    };
+
+    function setLogVisible(on) {
+      mainGrid.classList.toggle('with-log', !!on);
+      btnLog.classList.toggle('active', !!on);
+    }
+    btnLog.addEventListener('click', () => setLogVisible(!mainGrid.classList.contains('with-log')));
+    btnFs.addEventListener('click', () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else document.documentElement.requestFullscreen?.().catch(() => {});
+    });
 
     const logBuf = [];
     let logFlushTimer = null;
@@ -140,6 +212,7 @@
     }
     function appendLog(line) {
       logEl.textContent += line + '\n';
+      if (logEl.textContent.length > 200000) logEl.textContent = logEl.textContent.slice(-150000);
       logEl.scrollTop = logEl.scrollHeight;
       logBuf.push(line);
       if (!logFlushTimer) logFlushTimer = setTimeout(flushLog, 200);
@@ -147,9 +220,7 @@
     fetch('/api/log-clear', { method: 'POST' }).catch(() => {});
 
     function setProgress(pct, label) {
-      if (typeof pct === 'number') {
-        barEl.style.width = Math.max(0, Math.min(100, pct)) + '%';
-      }
+      if (typeof pct === 'number') barEl.style.width = Math.max(0, Math.min(100, pct)) + '%';
       if (label) statusEl.textContent = label;
     }
 
@@ -157,7 +228,7 @@
       try { FS.mkdirTree(dir); } catch (_) {}
     }
 
-    async function preloadExeFS(mod) {
+    async function preloadGameEnv(mod) {
       const FS = mod.FS;
       if (!FS) {
         appendLog('[data] HIBA: Module.FS nem elérhető (hiányzó EXPORTED_RUNTIME_METHODS).');
@@ -165,14 +236,68 @@
       }
       ensureDir(FS, '/mhgu/data/exefs');
       ensureDir(FS, '/mhgu/data/romfs');
+      ensureDir(FS, '/mhgu/mods');
       ensureDir(FS, '/mhgu/save');
 
       if (mod.ENV) {
         mod.ENV.MHGU_DATA_DIR = '/mhgu/data';
         mod.ENV.MHGU_GAME_DIR = '/mhgu/data';
+        mod.ENV.MHGU_MODS_DIR = '/mhgu/mods';
+        mod.ENV.MHGU_CONFIG = '/mhgu/mhgurecomp.ini';
         mod.ENV.MHGU_ROMFS_ANY = '1';
       }
 
+      // 1. Load launcher options & server-side mhgurecomp.ini
+      try {
+        const cfgRes = await fetch('/api/config');
+        if (cfgRes.ok) {
+          const cfg = await cfgRes.json();
+          if (cfg.launcher) {
+            launcherCfg = { ...launcherCfg, ...cfg.launcher };
+            if (launcherCfg.showLogByDefault) setLogVisible(true);
+            if (launcherCfg.autoFullscreenOnPlay) {
+              setTimeout(() => document.documentElement.requestFullscreen?.().catch(() => {}), 250);
+            }
+          }
+        }
+        const rawRes = await fetch('/api/config/raw');
+        if (rawRes.ok) {
+          const rawIni = await rawRes.text();
+          if (rawIni && rawIni.trim()) {
+            FS.writeFile('/mhgu/mhgurecomp.ini', rawIni);
+            appendLog('[launcher] mhgurecomp.ini betöltve (' + rawIni.length + ' B)');
+          }
+        }
+      } catch (e) {
+        appendLog('[launcher] config betöltési hiba: ' + e);
+      }
+
+      // 2. Load enabled mods' ExeFS patches / subsdk files & load_order.txt
+      try {
+        const modRes = await fetch('/api/mods/exefs');
+        if (modRes.ok) {
+          const minfo = await modRes.json();
+          if (minfo.loadOrder) {
+            FS.writeFile('/mhgu/mods/load_order.txt', minfo.loadOrder);
+          }
+          for (const m of (minfo.mods || [])) {
+            for (const f of (m.files || [])) {
+              const res = await fetch(f.url);
+              if (!res.ok) continue;
+              const buf = new Uint8Array(await res.arrayBuffer());
+              const sub = f.sourceSub || m.sourceSub || 'exefs';
+              const full = '/mhgu/mods/' + m.name + '/' + sub + '/' + f.rel;
+              ensureDir(FS, full.slice(0, full.lastIndexOf('/')));
+              FS.writeFile(full, buf);
+              appendLog('[mods] ' + full + ' (' + buf.byteLength + ' B)');
+            }
+          }
+        }
+      } catch (e) {
+        appendLog('[mods] exefs patch betöltési hiba: ' + e);
+      }
+
+      // 3. Load ExeFS binaries
       try {
         setProgress(5, 'ExeFS lista lekérése…');
         const listRes = await fetch('/api/exefs');
@@ -186,7 +311,7 @@
         let loaded = 0;
 
         for (const f of files) {
-          setProgress(10 + (loaded / total) * 85, 'ExeFS: ' + f.name);
+          setProgress(10 + (loaded / total) * 78, 'ExeFS: ' + f.name);
           const res = await fetch(f.url);
           if (!res.ok) throw new Error(f.url + ' HTTP ' + res.status);
           const buf = new Uint8Array(await res.arrayBuffer());
@@ -194,7 +319,9 @@
           loaded += buf.byteLength;
           appendLog('[data] /mhgu/data/exefs/' + f.name + ' (' + (buf.byteLength / 1024 / 1024).toFixed(2) + ' MB)');
         }
-        setProgress(93, 'RomFS manifest…');
+
+        // 4. Merged RomFS manifest (includes active mod overlays!)
+        setProgress(92, 'RomFS manifest…');
         try {
           const mfRes = await fetch('/api/romfs-manifest.txt');
           if (mfRes.ok) {
@@ -207,6 +334,8 @@
         } catch (e) {
           appendLog('[data] RomFS manifest hiba: ' + e);
         }
+
+        // 5. Preload shader package into MEMFS
         setProgress(96, 'AppShaderPackage.mfx…');
         try {
           const spRel = 'nativeNX/system/app_shader/AppShaderPackage.mfx';
@@ -218,7 +347,8 @@
             appendLog('[data] /mhgu/data/romfs/' + spRel + ' (' + (spBuf.byteLength / 1024 / 1024).toFixed(2) + ' MB)');
           }
         } catch (_) {}
-        setProgress(100, 'ExeFS + shader csomag betöltve');
+
+        setProgress(100, 'Kész — játék indítása');
       } catch (e) {
         appendLog('[data] ExeFS betöltési hiba: ' + e);
       }
@@ -226,14 +356,11 @@
 
     const movieEl = document.getElementById('movie-video');
     const movieHintEl = document.getElementById('movie-hint');
-    let movieState = 0; // 0=idle, 1=playing/loading, 2=ended/error/skipped
+    let movieState = 0;
     let movieAutoplayMuted = false;
 
     function updateMovieHint() {
-      if (movieState !== 1) {
-        movieHintEl.style.display = 'none';
-        return;
-      }
+      if (movieState !== 1) { movieHintEl.style.display = 'none'; return; }
       movieHintEl.textContent = movieAutoplayMuted
         ? 'Kattintás: hang be · Enter / Esc: kihagyás'
         : 'Kattintás / Enter / Esc: kihagyás';
@@ -282,13 +409,14 @@
     });
 
     // Redirect SDL's fullscreen requests on #canvas to <html> so the <video> cutscene
-    // overlay remains visible inside the same fullscreen top layer without exiting fullscreen.
+    // overlay stays visible inside the same fullscreen top layer without exiting fullscreen.
     (function () {
       const c = document.getElementById('canvas');
       if (c && typeof c.requestFullscreen === 'function') {
         const origReq = c.requestFullscreen.bind(c);
         c.requestFullscreen = function (opts) {
-          if (document.documentElement && typeof document.documentElement.requestFullscreen === 'function') {
+          if (launcherCfg.keepFullscreenOnMovie && document.documentElement &&
+              typeof document.documentElement.requestFullscreen === 'function') {
             return document.documentElement.requestFullscreen(opts);
           }
           return origReq(opts);
@@ -298,10 +426,15 @@
 
     window.mhguMoviePlay = function (url) {
       try { if (document.pointerLockElement) document.exitPointerLock(); } catch (_) {}
+      if (launcherCfg.skipIntroMovies) {
+        movieState = 2;
+        appendLog('[movie/js] skipped by launcher patch: ' + url);
+        return;
+      }
       movieState = 1;
-      movieAutoplayMuted = false;
+      movieAutoplayMuted = !!launcherCfg.startMuted;
       movieEl.pause();
-      movieEl.muted = false;
+      movieEl.muted = !!launcherCfg.startMuted;
       movieEl.src = url;
       movieEl.currentTime = 0;
       movieEl.style.display = 'block';
@@ -360,7 +493,7 @@
       preRun: [function () {
         if (typeof Module.addRunDependency === 'function') {
           Module.addRunDependency('mhgu-exefs');
-          preloadExeFS(Module).finally(() => Module.removeRunDependency('mhgu-exefs'));
+          preloadGameEnv(Module).finally(() => Module.removeRunDependency('mhgu-exefs'));
         }
       }],
     };
