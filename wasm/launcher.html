@@ -171,7 +171,7 @@
         <div class="grid-2">
           <div class="card">
             <h2>Élsimítás &amp; Részletesség</h2>
-            <p class="muted small">* A Vulkan-specifikus effektek (MSAA, SSAO, FSR, HDR) elmentődnek az INI-be, így desktopon és jövőbeli WebGPU támogatásnál azonnal élnek.</p>
+            <p class="muted small">* A Vulkan-specifikus effektek (MSAA, FXAA, SSAO, FSR, SmoothGradients, HDR) elmentődnek az INI-be, így desktopon és jövőbeli WebGPU támogatásnál azonnal élnek. WebGPU-n aktív többek közt: Anizotróp szűrés, ShowFPS, KeyboardPrompts, FOV, DrawDistance, FixKerning, FixWalkCycle, BoldText, HoldASend, TitleBackExit, MenuChord, VillageQuestsInHub, Monster HP.</p>
             <div class="form-grid">
               <label class="field">
                 <span>MSAA*</span>
@@ -183,7 +183,7 @@
                 </select>
               </label>
               <label class="field">
-                <span>FXAA Mód</span>
+                <span>FXAA Mód*</span>
                 <select data-ini="Anti-aliasing.FXAAMode">
                   <option value="Original">Original</option>
                   <option value="3_11">3_11</option>
@@ -191,7 +191,7 @@
               </label>
               <label class="toggle">
                 <input type="checkbox" data-ini-bool="Anti-aliasing.FXAA">
-                <span>FXAA (játék saját élsimítása)</span>
+                <span>FXAA (játék saját élsimítása)*</span>
               </label>
               <label class="toggle">
                 <input type="checkbox" data-ini-bool="Anti-aliasing.SSAO">

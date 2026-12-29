@@ -124,6 +124,22 @@
       pointer-events: none;
       border: 1px solid rgba(255, 255, 255, 0.18);
     }
+    #fps-overlay {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      z-index: 500;
+      display: none;
+      padding: 4px 10px;
+      border-radius: 7px;
+      background: rgba(8, 11, 18, 0.72);
+      border: 1px solid rgba(229, 184, 75, 0.35);
+      color: #f3e4b2;
+      font: 700 12px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      pointer-events: none;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+      backdrop-filter: blur(4px);
+    }
     canvas {
       width: 100% !important;
       height: 100% !important;
@@ -171,6 +187,7 @@
   <main id="main-grid">
     <div id="canvas-wrap">
       <canvas id="canvas" width="1280" height="720" tabindex="0"></canvas>
+      <div id="fps-overlay"></div>
       <video id="movie-video" playsinline preload="auto"></video>
       <div id="movie-hint">Kattintás / Enter / Esc: kihagyás</div>
     </div>
@@ -356,6 +373,15 @@
 
     const movieEl = document.getElementById('movie-video');
     const movieHintEl = document.getElementById('movie-hint');
+    const fpsEl = document.getElementById('fps-overlay');
+    window.mhguSetFps = function (show, fpsX10, msX10) {
+      if (!fpsEl) return;
+      if (!show) { fpsEl.style.display = 'none'; return; }
+      const fps = (fpsX10 / 10).toFixed(1);
+      const ms = (msX10 / 10).toFixed(1);
+      fpsEl.textContent = fps + ' FPS · ' + ms + ' ms';
+      fpsEl.style.display = 'block';
+    };
     let movieState = 0;
     let movieAutoplayMuted = false;
 

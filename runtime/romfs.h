@@ -24,3 +24,5 @@ const char *romfs_host_path(const char *rpath);
 // A RomFS path's file: its size, and the mods it is from or was merged from (bit i for overlays[i] of romfs_open; 0: the
 // game's own). False: no such file.
 bool romfs_file_info(const char *rpath, uint64_t *size, uint64_t *mods);
+// Virtual RomFS image byte range [off, off+size) for a RomFS path. False: no such file.
+bool romfs_file_range(const char *rpath, uint64_t *off, uint64_t *size);

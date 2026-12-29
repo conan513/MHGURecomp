@@ -124,36 +124,90 @@ static Letter g_letters[160];
 static int g_nletters;
 
 // ------------------------------------------------------------------ the game's files
-// An arc's entry count (-1: not an arc), entry i's 80 bytes (name: the first 64), and an entry's data
-static int arc_count(FILE *f) {
+// An arc reader backed by either a host FILE* (desktop) or virtual romfs_read() (Wasm Range 206).
+typedef struct {
+    FILE *f;
+    uint64_t rom_off, rom_size;
+    int count;
+    uint8_t *entries; // cached count * 80 bytes for virtual RomFS (single read!)
+} ArcFile;
+
+static bool arc_read_at(const ArcFile *a, uint64_t rel, void *dst, size_t n) {
+    if (a->f) return !fseek(a->f, (long)rel, SEEK_SET) && fread(dst, 1, n, a->f) == n;
+    if (rel > a->rom_size || n > a->rom_size - rel) return false;
+    return romfs_read((uint8_t *)dst, a->rom_off + rel, n) == n;
+}
+static bool arc_open(ArcFile *a, const char *rpath) {
+    memset(a, 0, sizeof *a);
+    const char *path = romfs_host_path(rpath);
+    a->f = path ? fopen(path, "rb") : NULL;
+    if (!a->f && !romfs_file_range(rpath, &a->rom_off, &a->rom_size)) return false;
     uint8_t head[12];
-    if (fseek(f, 0, SEEK_SET) || fread(head, 1, 12, f) != 12 || memcmp(head, "ARC", 4)) return -1;
-    return head[6] | head[7] << 8;
+    if (!arc_read_at(a, 0, head, 12) || memcmp(head, "ARC", 4)) {
+        if (a->f) fclose(a->f), a->f = NULL;
+        return false;
+    }
+    a->count = head[6] | head[7] << 8;
+    if (!a->f && a->count > 0 && a->count < 32768) {
+        size_t bytes = (size_t)a->count * 80;
+        a->entries = malloc(bytes);
+        if (!a->entries || !arc_read_at(a, 12, a->entries, bytes)) {
+            free(a->entries), a->entries = NULL;
+            return false;
+        }
+    }
+    return true;
 }
-static bool arc_header(FILE *f, int i, uint8_t e[80]) {
-    return !fseek(f, 12 + 80 * (long)i, SEEK_SET) && fread(e, 1, 80, f) == 80;
+static void arc_close(ArcFile *a) {
+    if (a->f) fclose(a->f), a->f = NULL;
+    free(a->entries), a->entries = NULL;
 }
-static uint8_t *arc_read(FILE *f, const uint8_t e[80], uint32_t *size) {
+static bool arc_header(const ArcFile *a, int i, uint8_t e[80]) {
+    if (i < 0 || i >= a->count) return false;
+    if (a->entries) { memcpy(e, a->entries + 80 * (size_t)i, 80); return true; }
+    return arc_read_at(a, 12 + 80 * (uint64_t)i, e, 80);
+}
+static uint8_t *arc_read(const ArcFile *a, const uint8_t e[80], uint32_t *size) {
     uint32_t cs, ds, off;
     memcpy(&cs, e + 68, 4), memcpy(&ds, e + 72, 4), memcpy(&off, e + 76, 4);
     ds &= 0x1fffffffu;
     uint8_t *src = malloc(cs ? cs : 1), *dst = malloc(ds ? ds : 1);
     uLongf len = ds;
-    bool ok = src && dst && !fseek(f, off, SEEK_SET) && fread(src, 1, cs, f) == cs &&
+    bool ok = src && dst && arc_read_at(a, off, src, cs) &&
               (cs == ds ? (memcpy(dst, src, ds), true) : uncompress(dst, &len, src, cs) == Z_OK && len == ds);
     free(src);
     if (!ok) { free(dst); return NULL; }
     *size = ds;
     return dst;
 }
-static uint8_t *arc_entry(FILE *f, const char *want, uint32_t *size) {
-    int n = arc_count(f);
-    for (int i = 0; i < n; i++) {
+static uint8_t *arc_entry(const ArcFile *a, const char *want, uint32_t *size) {
+    for (int i = 0; i < a->count; i++) {
         uint8_t e[80];
-        if (!arc_header(f, i, e)) return NULL;
-        if (!strncmp((const char *)e, want, 64)) return arc_read(f, e, size);
+        if (!arc_header(a, i, e)) return NULL;
+        if (!strncmp((const char *)e, want, 64)) return arc_read(a, e, size);
     }
     return NULL;
+}
+static uint8_t *romfs_slurp(const char *rpath, uint32_t *out_size) {
+    const char *path = romfs_host_path(rpath);
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        uint8_t *t = n > 0 ? malloc((size_t)n) : NULL;
+        bool ok = t && fread(t, 1, (size_t)n, f) == (size_t)n;
+        fclose(f);
+        if (!ok) { free(t); return NULL; }
+        *out_size = (uint32_t)n;
+        return t;
+    }
+    uint64_t off = 0, sz = 0;
+    if (!romfs_file_range(rpath, &off, &sz) || !sz || sz > (64u << 20)) return NULL;
+    uint8_t *t = malloc((size_t)sz);
+    if (!t || romfs_read(t, off, sz) != sz) { free(t); return NULL; }
+    *out_size = (uint32_t)sz;
+    return t;
 }
 // A TEX's mip 0: its data, width, height and format byte (NULL: not a TEX)
 static const uint8_t *tex_data(const uint8_t *t, uint32_t size, uint32_t *w, uint32_t *h, int *fmt) {
@@ -312,9 +366,9 @@ static bool wanted_letter(uint32_t c) {
 }
 // The letters wanted, from the first page. A font bigger than the game's (its tallest wanted cell over 24 px) is
 // scaled down to 24 px by area, so the drawing below works at the game's size for any font.
-static void load_font(FILE *f) {
+static void load_font(const ArcFile *a) {
     uint32_t gsize = 0, psize = 0;
-    uint8_t *gfd = arc_entry(f, FONT_NAME, &gsize), *tex = arc_entry(f, PAGE_NAME, &psize);
+    uint8_t *gfd = arc_entry(a, FONT_NAME, &gsize), *tex = arc_entry(a, PAGE_NAME, &psize);
     Page page;
     bool gfd_ok = gfd && gsize >= 0x48 && !memcmp(gfd, "GFD", 4), page_ok = gfd_ok && tex && page_open(&page, tex, psize);
     if (page_ok) {
@@ -382,9 +436,8 @@ static bool add_version(Sheet *s, const uint8_t *t, uint32_t n, const char *from
 }
 // The sheets' entries of an arc ("GUI\..." or "<language>\GUI\...")
 static int load_arc_versions(const char *rpath, const char *from) {
-    const char *path = romfs_host_path(rpath);
-    FILE *f = path ? fopen(path, "rb") : NULL;
-    if (!f) return 0;
+    ArcFile a;
+    if (!arc_open(&a, rpath)) return 0;
     char want[NSHEETS][96];
     for (int i = 0; i < NSHEETS; i++) {
         snprintf(want[i], sizeof want[i], "%s", sheets[i].file);
@@ -392,10 +445,10 @@ static int load_arc_versions(const char *rpath, const char *from) {
         char *dot = strrchr(want[i], '.');
         if (dot) *dot = 0;
     }
-    int found = 0, n = arc_count(f);
-    for (int k = 0; k < n; k++) {
+    int found = 0;
+    for (int k = 0; k < a.count; k++) {
         uint8_t e[80];
-        if (!arc_header(f, k, e)) break;
+        if (!arc_header(&a, k, e)) break;
         char name[65];
         memcpy(name, e, 64), name[64] = 0;
         size_t nl = strlen(name);
@@ -403,12 +456,12 @@ static int load_arc_versions(const char *rpath, const char *from) {
             size_t wl = strlen(want[i]);
             if (nl < wl || strcmp(name + nl - wl, want[i]) || (nl > wl && name[nl - wl - 1] != '\\')) continue;
             uint32_t size = 0;
-            uint8_t *t = arc_read(f, e, &size);
+            uint8_t *t = arc_read(&a, e, &size);
             if (t && add_version(&sheets[i], t, size, from)) found++;
             free(t);
         }
     }
-    fclose(f);
+    arc_close(&a);
     return found;
 }
 static void load_sheets(void) {
@@ -418,16 +471,9 @@ static void load_sheets(void) {
         for (int l = 0; l < NLANG; l++) {
             char rpath[160];
             snprintf(rpath, sizeof rpath, "nativeNX/%s/%s", langs[l], s->file);
-            const char *path = romfs_host_path(rpath);
-            FILE *f = path ? fopen(path, "rb") : NULL;
-            if (!f) continue;
-            fseek(f, 0, SEEK_END);
-            long n = ftell(f);
-            fseek(f, 0, SEEK_SET);
-            uint8_t *t = n > 0 ? malloc((size_t)n) : NULL;
-            bool ok = t && fread(t, 1, (size_t)n, f) == (size_t)n;
-            fclose(f);
-            if (ok && add_version(s, t, (uint32_t)n, langs[l])) found++;
+            uint32_t n = 0;
+            uint8_t *t = romfs_slurp(rpath, &n);
+            if (t && add_version(s, t, n, langs[l])) found++;
             free(t);
         }
     }
@@ -441,14 +487,21 @@ static void load_sheets(void) {
         snprintf(from, sizeof from, "quest_%s.arc", langs[l]);
         found += load_arc_versions(rpath, from);
     }
-    const char *path = romfs_host_path(ARC_PATH);
-    FILE *f = path ? fopen(path, "rb") : NULL;
-    if (f) load_font(f), fclose(f);
+    ArcFile font_arc;
+    if (arc_open(&font_arc, ARC_PATH)) load_font(&font_arc), arc_close(&font_arc);
     g_ready = found ? 1 : -1;
     LOG("[prompts] %d button glyph pictures read (sheets' versions: languages, arcs), %d letters of the festa font for keys' names"
         " (%d px, %s)\n", found, g_nletters, g_font_px, g_font_fmt == 0x17 ? "BC3" : g_font_fmt == 7 ? "RGBA8" : "not read");
 }
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
+
+bool prompts_is_copy(uint32_t addr) {
+    if (g_ready <= 0) return false;
+    for (int i = 0; i < NSHEETS; i++)
+        for (int k = 0; k < sheets[i].ncopies; k++)
+            if (sheets[i].copies[k].addr == addr) return true;
+    return false;
+}
 
 // ------------------------------------------------------------------ the game's copies
 // A copy is a texture whose data is one of a sheet's versions on an upload; it then holds that version's data or what

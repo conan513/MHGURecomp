@@ -8,6 +8,7 @@
 #include "wgpu_internal.h"
 #include "../astc.h"
 #include "../bcn.h"
+#include "../../config.h"
 #include "../../log.h"
 
 static pthread_mutex_t g_tex_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -423,8 +424,10 @@ void wgpu_tex_upload(NvnTexture *tex, WgpuTexture *wt) {
 void wgpu_tex_sync(NvnTexture *tex, WgpuTexture *wt, uint64_t frame) {
     if (!tex_dims_valid(tex) || !wt || wt->is_depth || wt->is_rt || !tex->addr || tex->addr >= GUEST_SPACE) return;
     if (wt->uploaded && wt->checked_frame == frame) return;
-    // Check dynamic textures (bone palettes, CPU-written atlases) every frame; static textures every 8th frame.
-    if (wt->uploaded && !wt->is_dynamic && !tex->stride && ((frame + ((uintptr_t)wt >> 5)) & 7)) return;
+    bool is_prompt = false;
+    { bool prompts_is_copy(uint32_t); is_prompt = prompts_is_copy((uint32_t)tex->addr); }
+    // Check dynamic textures (bone palettes, CPU-written atlases, button prompt sheets) every frame; static every 8th.
+    if (wt->uploaded && !wt->is_dynamic && !is_prompt && !tex->stride && ((frame + ((uintptr_t)wt >> 5)) & 7)) return;
     wt->checked_frame = frame;
 
     const FormatInfo *fi = nvn_format_info(tex->format);
@@ -436,10 +439,12 @@ void wgpu_tex_sync(NvnTexture *tex, WgpuTexture *wt, uint64_t frame) {
     if (!check_bytes || check_bytes > GUEST_SPACE - tex->addr) return;
 
     const uint8_t *mem = (const uint8_t *)G2H((uint32_t)tex->addr);
-    bool full = wt->is_dynamic || !wt->uploaded || (check_bytes <= (256u << 10));
+    bool full = wt->is_dynamic || is_prompt || !wt->uploaded || (check_bytes <= (256u << 10));
     uint64_t h = tex_fast_hash(mem, check_bytes, full);
     if (wt->uploaded && h == wt->content_hash) return;
     wt->content_hash = h;
+    // Notify hle/prompts.c so button glyphs can be overwritten with keyboard/mouse icons.
+    { void prompts_texture_seen(uint32_t, const uint8_t *, uint64_t); prompts_texture_seen((uint32_t)tex->addr, mem, check_bytes); }
     wgpu_tex_upload(tex, wt);
 }
 
@@ -536,7 +541,17 @@ static WGPUSampler create_wgpu_sampler(const NvnSamplerDesc *s, bool want_cmp) {
     if (mf <= 1) max_lod = sd.lodMinClamp + 0.25f;
     if (max_lod < sd.lodMinClamp) max_lod = sd.lodMinClamp;
     sd.lodMaxClamp = max_lod;
-    sd.maxAnisotropy = (uint16_t)(s->max_aniso >= 1.0f ? (s->max_aniso > 16.0f ? 16.0f : s->max_aniso) : 1.0f);
+    int af = config_live_aniso();
+    float aniso = s->max_aniso >= 1.0f ? s->max_aniso : 1.0f;
+    if (af == 0) aniso = 1.0f;
+    else if (!want_cmp && !s->compare_mode && af > aniso &&
+             sd.magFilter == WGPUFilterMode_Linear &&
+             sd.minFilter == WGPUFilterMode_Linear &&
+             sd.mipmapFilter == WGPUMipmapFilterMode_Linear) {
+        aniso = (float)af;
+    }
+    if (aniso > 16.0f) aniso = 16.0f;
+    sd.maxAnisotropy = (uint16_t)aniso;
     if (want_cmp) {
         sd.compare = s->compare_mode ? map_samp_compare(s->compare_func) : WGPUCompareFunction_LessEqual;
     }

@@ -25,6 +25,7 @@
 #include <webgpu/webgpu.h>
 
 #include "wgpu_internal.h"
+#include "../../config.h"
 #include "../../log.h"
 #include "../../platform.h"
 
@@ -1485,6 +1486,34 @@ void wgpu_ui_present_tick(void) {
     wgpu_tex_collect_deferred();
     uint64_t t3 = plat_now_ns();
     atomic_store(&g_present_done_seq, req);
+
+    // Update keyboard/mouse button prompt glyph sheets in guest memory.
+    { void prompts_frame(void); prompts_frame(); }
+
+    // Push live FPS overlay to the browser HUD when [Performance] ShowFPS is enabled.
+    static uint64_t fps_t0, fps_req0;
+    static int fps_shown_last = -1;
+    static double fps_ms_acc;
+    static uint32_t fps_ms_cnt;
+    if (should_replay) { fps_ms_acc += (double)(t3 - t0) / 1e6; fps_ms_cnt++; }
+    if (!fps_t0) { fps_t0 = t3; fps_req0 = req; }
+    bool show_fps = config_show_fps();
+    if (!show_fps && fps_shown_last != 0) {
+        fps_shown_last = 0;
+        MAIN_THREAD_EM_ASM({ if (window.mhguSetFps) window.mhguSetFps(0, 0, 0); });
+    } else if (show_fps && t3 - fps_t0 >= 250000000ull) {
+        double dt = (double)(t3 - fps_t0) / 1e9;
+        int gfps_x10 = (int)((double)(req - fps_req0) * 10.0 / dt + 0.5);
+        int fms_x10 = fps_ms_cnt ? (int)(fps_ms_acc * 10.0 / (double)fps_ms_cnt + 0.5) : 0;
+        fps_t0 = t3;
+        fps_req0 = req;
+        fps_ms_acc = 0;
+        fps_ms_cnt = 0;
+        fps_shown_last = 1;
+        MAIN_THREAD_EM_ASM({
+            if (window.mhguSetFps) window.mhguSetFps(1, $0, $1);
+        }, gfps_x10, fms_x10);
+    }
 
     static double acc_rep_ms, acc_flush_ms, acc_sub_ms;
     static uint32_t acc_frames;

@@ -849,6 +849,17 @@ bool romfs_file_info(const char *rpath, uint64_t *size, uint64_t *mods) {
     return false;
 }
 
+bool romfs_file_range(const char *rpath, uint64_t *off, uint64_t *size) {
+    while (*rpath == '/') rpath++;
+    for (int i = 0; i < g_nfiles; i++) {
+        if (strcasecmp(g_files[i]->rpath, rpath)) continue;
+        if (off) *off = DATA_START + g_files[i]->data_off;
+        if (size) *size = g_files[i]->size;
+        return true;
+    }
+    return false;
+}
+
 uint64_t romfs_read(uint8_t *dst, uint64_t off, uint64_t size) {
     if (off >= g_size) return 0;
     if (off + size > g_size) size = g_size - off;
