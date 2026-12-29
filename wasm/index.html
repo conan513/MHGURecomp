@@ -106,6 +106,9 @@
       main { grid-template-columns: 1fr; grid-template-rows: 1fr 240px; }
       #log { border-left: 0; border-top: 1px solid #242936; }
     }
+    html:fullscreen header, html:fullscreen #log { display: none; }
+    html:fullscreen main { grid-template-columns: 1fr; }
+    html:fullscreen #canvas-wrap { padding: 0; }
   </style>
 </head>
 <body>
@@ -278,9 +281,23 @@
       }
     });
 
+    // Redirect SDL's fullscreen requests on #canvas to <html> so the <video> cutscene
+    // overlay remains visible inside the same fullscreen top layer without exiting fullscreen.
+    (function () {
+      const c = document.getElementById('canvas');
+      if (c && typeof c.requestFullscreen === 'function') {
+        const origReq = c.requestFullscreen.bind(c);
+        c.requestFullscreen = function (opts) {
+          if (document.documentElement && typeof document.documentElement.requestFullscreen === 'function') {
+            return document.documentElement.requestFullscreen(opts);
+          }
+          return origReq(opts);
+        };
+      }
+    })();
+
     window.mhguMoviePlay = function (url) {
       try { if (document.pointerLockElement) document.exitPointerLock(); } catch (_) {}
-      try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch (_) {}
       movieState = 1;
       movieAutoplayMuted = false;
       movieEl.pause();
