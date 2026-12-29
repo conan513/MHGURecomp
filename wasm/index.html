@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MHGURecomp — Wasm64 / WebGPU</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #0f1115;
+      color: #e6e8ee;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    header {
+      padding: 10px 16px;
+      border-bottom: 1px solid #242936;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      justify-content: space-between;
+      font-size: 14px;
+    }
+    #progress-wrap {
+      flex: 1;
+      max-width: 340px;
+      height: 8px;
+      background: #1c2130;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    #progress-bar {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #4b8bff, #5eead4);
+      transition: width 120ms ease-out;
+    }
+    #status { color: #9aa4b2; white-space: nowrap; }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 400px;
+      min-height: 0;
+    }
+    #canvas-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #07080a;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      padding: 8px;
+    }
+    canvas {
+      width: 100% !important;
+      height: 100% !important;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      background: #000;
+      outline: none;
+    }
+    #log {
+      margin: 0;
+      padding: 12px;
+      overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      background: #13161d;
+      border-left: 1px solid #242936;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; grid-template-rows: 1fr 240px; }
+      #log { border-left: 0; border-top: 1px solid #242936; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>MHGURecomp — Wasm64 / WebGPU</strong>
+    <div id="progress-wrap"><div id="progress-bar"></div></div>
+    <span id="status">Indítás…</span>
+  </header>
+  <main>
+    <div id="canvas-wrap">
+      <canvas id="canvas" width="1280" height="720" tabindex="0"></canvas>
+    </div>
+    <pre id="log"></pre>
+  </main>
+  <script>
+    const statusEl = document.getElementById('status');
+    const logEl = document.getElementById('log');
+    const barEl = document.getElementById('progress-bar');
+
+    const logBuf = [];
+    let logFlushTimer = null;
+    function flushLog() {
+      logFlushTimer = null;
+      if (!logBuf.length) return;
+      const chunk = logBuf.splice(0, logBuf.length).join('\n');
+      fetch('/api/log', { method: 'POST', body: chunk }).catch(() => {});
+    }
+    function appendLog(line) {
+      logEl.textContent += line + '\n';
+      logEl.scrollTop = logEl.scrollHeight;
+      logBuf.push(line);
+      if (!logFlushTimer) logFlushTimer = setTimeout(flushLog, 200);
+    }
+    fetch('/api/log-clear', { method: 'POST' }).catch(() => {});
+
+    function setProgress(pct, label) {
+      if (typeof pct === 'number') {
+        barEl.style.width = Math.max(0, Math.min(100, pct)) + '%';
+      }
+      if (label) statusEl.textContent = label;
+    }
+
+    function ensureDir(FS, dir) {
+      try { FS.mkdirTree(dir); } catch (_) {}
+    }
+
+    async function preloadExeFS(mod) {
+      const FS = mod.FS;
+      if (!FS) {
+        appendLog('[data] HIBA: Module.FS nem elérhető (hiányzó EXPORTED_RUNTIME_METHODS).');
+        return;
+      }
+      ensureDir(FS, '/mhgu/data/exefs');
+      ensureDir(FS, '/mhgu/data/romfs');
+      ensureDir(FS, '/mhgu/save');
+
+      if (mod.ENV) {
+        mod.ENV.MHGU_DATA_DIR = '/mhgu/data';
+        mod.ENV.MHGU_GAME_DIR = '/mhgu/data';
+        mod.ENV.MHGU_ROMFS_ANY = '1';
+      }
+
+      try {
+        setProgress(5, 'ExeFS lista lekérése…');
+        const listRes = await fetch('/api/exefs');
+        if (!listRes.ok) {
+          appendLog('[data] /api/exefs nem elérhető (' + listRes.status + ') — üres FS-sel indul.');
+          return;
+        }
+        const info = await listRes.json();
+        const files = info.files || [];
+        const total = files.reduce((a, f) => a + (f.size || 0), 0) || 1;
+        let loaded = 0;
+
+        for (const f of files) {
+          setProgress(10 + (loaded / total) * 85, 'ExeFS: ' + f.name);
+          const res = await fetch(f.url);
+          if (!res.ok) throw new Error(f.url + ' HTTP ' + res.status);
+          const buf = new Uint8Array(await res.arrayBuffer());
+          FS.writeFile('/mhgu/data/exefs/' + f.name, buf);
+          loaded += buf.byteLength;
+          appendLog('[data] /mhgu/data/exefs/' + f.name + ' (' + (buf.byteLength / 1024 / 1024).toFixed(2) + ' MB)');
+        }
+        setProgress(93, 'RomFS manifest…');
+        try {
+          const mfRes = await fetch('/api/romfs-manifest.txt');
+          if (mfRes.ok) {
+            const mfBuf = new Uint8Array(await mfRes.arrayBuffer());
+            FS.writeFile('/mhgu/romfs-manifest.txt', mfBuf);
+            appendLog('[data] /mhgu/romfs-manifest.txt (' + (mfBuf.byteLength / 1024 / 1024).toFixed(2) + ' MB)');
+          } else {
+            appendLog('[data] /api/romfs-manifest.txt HTTP ' + mfRes.status);
+          }
+        } catch (e) {
+          appendLog('[data] RomFS manifest hiba: ' + e);
+        }
+        setProgress(96, 'AppShaderPackage.mfx…');
+        try {
+          const spRel = 'nativeNX/system/app_shader/AppShaderPackage.mfx';
+          const spRes = await fetch('/data/romfs/' + spRel);
+          if (spRes.ok) {
+            const spBuf = new Uint8Array(await spRes.arrayBuffer());
+            ensureDir(FS, '/mhgu/data/romfs/nativeNX/system/app_shader');
+            FS.writeFile('/mhgu/data/romfs/' + spRel, spBuf);
+            appendLog('[data] /mhgu/data/romfs/' + spRel + ' (' + (spBuf.byteLength / 1024 / 1024).toFixed(2) + ' MB)');
+          }
+        } catch (_) {}
+        setProgress(100, 'ExeFS + shader csomag betöltve');
+      } catch (e) {
+        appendLog('[data] ExeFS betöltési hiba: ' + e);
+      }
+    }
+
+    var Module = {
+      canvas: document.getElementById('canvas'),
+      // Workaround for SDL3 3.4.2 on wasm64: onaudioprocess can pass Number instead of BigInt.
+      SDL3: {
+        JSVarToCPtr: (v) => BigInt(v),
+        CPtrToHeap32Index: (ptr) => Number(BigInt(ptr) / 4n),
+      },
+      print: (text) => { console.log(text); appendLog(text); },
+      printErr: (text) => { console.error(text); appendLog('[err] ' + text); },
+      setStatus: (text) => { statusEl.textContent = text || 'Fut'; },
+      onAbort: (what) => { statusEl.textContent = 'Hiba: ' + what; appendLog('[abort] ' + what); },
+      preRun: [function () {
+        if (typeof Module.addRunDependency === 'function') {
+          Module.addRunDependency('mhgu-exefs');
+          preloadExeFS(Module).finally(() => Module.removeRunDependency('mhgu-exefs'));
+        }
+      }],
+    };
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

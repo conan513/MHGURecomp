@@ -5,7 +5,7 @@
 #include "hle.h"
 #include "ipc.h"
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__EMSCRIPTEN__)
 extern const ServiceDef __start_services[], __stop_services[];
 #else
 // PE/COFF: .svc$a < .svc$m (entries, ipc.h) < .svc$z (the linker sorts by the text after '$')

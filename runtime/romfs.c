@@ -18,6 +18,45 @@
 #include "arcmerge.h"
 #include "rt.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+static int64_t wasm_romfs_fetch_range(const char *rpath, uint8_t *dst, uint64_t off, uint64_t n) {
+    if (!rpath || !dst || !n) return 0;
+    static atomic_int fetch_logs;
+    if (atomic_fetch_add(&fetch_logs, 1) < 12) {
+        LOG("[romfs] fetch %s [%llu +%llu]\n", rpath, (unsigned long long)off, (unsigned long long)n);
+    }
+    return (int64_t)EM_ASM_INT({
+        var rel = UTF8ToString($0);
+        var dstPtr = Number($1);
+        var start = Number($2);
+        var len = Number($3);
+        if (len <= 0) return 0;
+        var end = start + len - 1;
+        try {
+            var xhr = new XMLHttpRequest();
+            var url = "/data/romfs/" + rel.split("/").map(encodeURIComponent).join("/");
+            xhr.open("GET", url, false);
+            xhr.responseType = "arraybuffer";
+            xhr.setRequestHeader("Range", "bytes=" + start + "-" + end);
+            xhr.send(null);
+            if (xhr.status === 206 || xhr.status === 200) {
+                var arr = new Uint8Array(xhr.response);
+                var copyLen = Math.min(arr.length, len);
+                HEAPU8.set(arr.subarray(0, copyLen), dstPtr);
+                return copyLen;
+            }
+            console.error("[romfs] fetch failed:", url, xhr.status);
+            return -1;
+        } catch (e) {
+            console.error("[romfs] fetch exception:", rel, e);
+            return -1;
+        }
+    }, rpath, dst, (double)off, (double)n);
+}
+#endif
+
 #define EMPTY 0xFFFFFFFFu
 #define DATA_START 0x200u
 
@@ -493,6 +532,76 @@ static char *rel_path(File *f) {
     return s;
 }
 
+#ifdef __EMSCRIPTEN__
+static Dir *find_or_add_dir(Dir *parent, const char *name) {
+    for (int i = 0; i < parent->ndirs; i++)
+        if (!strcmp(parent->dirs[i]->name, name)) return parent->dirs[i];
+    Dir *d = calloc(1, sizeof *d);
+    d->name = strdup(name);
+    add_dir(parent, d);
+    return d;
+}
+
+static Dir *wasm_scan_manifest(const char *base_dir) {
+    FILE *fp = fopen("/mhgu/romfs-manifest.txt", "rb");
+    if (!fp) {
+        LOG("[romfs] /mhgu/romfs-manifest.txt not found\n");
+        return NULL;
+    }
+    fseek(fp, 0, SEEK_END);
+    long fsz = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (fsz <= 0) { fclose(fp); return NULL; }
+    char *txt = malloc((size_t)fsz + 1);
+    if (!txt) { fclose(fp); return NULL; }
+    size_t got = fread(txt, 1, (size_t)fsz, fp);
+    fclose(fp);
+    txt[got] = 0;
+
+    Dir *root = calloc(1, sizeof *root);
+    root->name = strdup("");
+    int count = 0;
+    char *p = txt;
+    while (*p) {
+        char *nl = strchr(p, '\n');
+        if (nl) *nl = 0;
+        if (*p) {
+            char *tab = strchr(p, '\t');
+            if (tab) {
+                *tab = 0;
+                uint64_t sz = strtoull(p, NULL, 10);
+                char *rel = tab + 1;
+                char *raw_rel = strdup(rel);
+                Dir *cur = root;
+                char *slash;
+                while ((slash = strchr(rel, '/'))) {
+                    *slash = 0;
+                    if (*rel) cur = find_or_add_dir(cur, rel);
+                    rel = slash + 1;
+                }
+                if (*rel) {
+                    File *f = calloc(1, sizeof *f);
+                    f->name = strdup(rel);
+                    f->size = sz;
+                    // Build full host path under base_dir so MEMFS-preloaded files (like AppShaderPackage.mfx) hit disk first.
+                    size_t plen = strlen(base_dir) + 1 + strlen(raw_rel) + 1;
+                    f->path = malloc(plen);
+                    snprintf(f->path, plen, "%s/%s", base_dir, raw_rel);
+                    add_file(cur, f);
+                    count++;
+                }
+                free(raw_rel);
+            }
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    free(txt);
+    LOG("[romfs] wasm manifest loaded: %d files\n", count);
+    return count ? root : NULL;
+}
+#endif
+
 bool romfs_open(const char *base_dir, const char *const *overlays, int noverlays) {
     Dir *root;
     if (g_pre.root && !strcmp(g_pre.dir, base_dir)) {  // (main.c's count listed it already: that tree)
@@ -500,7 +609,12 @@ bool romfs_open(const char *base_dir, const char *const *overlays, int noverlays
         LOG("[romfs] the game's files read in %.2f s (%d threads, at the start's check)\n", g_pre.ms / 1e3, scan_threads());
     } else {
         uint64_t ts = plat_now_ns();
+#ifdef __EMSCRIPTEN__
+        root = wasm_scan_manifest(base_dir);
+        if (!root) root = scan(base_dir);
+#else
         root = scan(base_dir);
+#endif
         if (!root) { LOG("[romfs] cannot read %s\n", base_dir); return false; }
         LOG("[romfs] the game's files read in %.2f s (%d threads)\n", (plat_now_ns() - ts) / 1e9, scan_threads());
     }
@@ -647,7 +761,14 @@ static int64_t read_file(File *f, uint8_t *dst, uint64_t off, uint64_t n, bool f
         if (fd < 0 || oldest < 0) {  // (not opened: tried again at the next read. Every slot in use: just for this one)
             int e = errno;
             pthread_mutex_unlock(&fdc_lock);
-            if (fd < 0) { errno = e; return -1; }
+            if (fd < 0) {
+#ifdef __EMSCRIPTEN__
+                int64_t wr = wasm_romfs_fetch_range(f->rpath, dst, off, n);
+                if (wr >= 0) return wr;
+#endif
+                errno = e;
+                return -1;
+            }
             int64_t r = plat_pread_guest(fd, dst, n, (int64_t)off);
             e = errno;
             close(fd);

@@ -11,6 +11,9 @@
 #ifdef __ANDROID__
 #define GUEST_BASE 0x1000000000ull   // 64 GB: most Android kernels give a process 512 GB (39-bit addresses), and map
                                      // its libraries and heap near the top of that
+#elif defined(__EMSCRIPTEN__)
+extern uint64_t g_wasm_guest_base;   // allocated dynamically by plat_reserve_guest() (runtime/platform/wasm.c)
+#define GUEST_BASE g_wasm_guest_base
 #else
 #define GUEST_BASE 0x10000000000ull  // 1 TB: claimed at startup (runtime/main.c)
 #endif

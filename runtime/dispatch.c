@@ -28,7 +28,7 @@ static struct { uint32_t addr; HostFn fn; const char *name; } overrides[MAX_OVER
 static int override_count;
 
 // Host implementations registered by name (HLE_FUNC)
-#if defined(__linux__)
+#if defined(__linux__) || defined(__EMSCRIPTEN__)
 extern const HleImplEntry __start_hle_impls[], __stop_hle_impls[];
 #else
 // PE/COFF: the linker sorts .hle$a < .hle$m (entries, hle.h) < .hle$z by the text after '$'.

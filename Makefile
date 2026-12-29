@@ -13,12 +13,13 @@ else
 PLATFORM := linux
 endif
 ANDROID  := $(filter android,$(PLATFORM))
+WASM     := $(filter wasm,$(PLATFORM))
 ABI      ?= arm64-v8a
 
 GAME     ?= ../mhgu/game
 GEN      ?= generated
-B        ?= $(if $(ANDROID),build-android,build)
-O        ?= $(if $(ANDROID),obj-android/$(ABI),obj)
+B        ?= $(if $(ANDROID),build-android,$(if $(WASM),build-wasm,build))
+O        ?= $(if $(ANDROID),obj-android/$(ABI),$(if $(WASM),obj-wasm,obj))
 CC       := clang
 CXX      := clang++
 # x86-64-v2: SSE4.2 + POPCNT (Nehalem / AMD FX or newer), so CPUs without AVX2 (Sandy / Ivy Bridge, FX) run the game
@@ -176,6 +177,8 @@ ICON_RES := $(O)/icon.res.o
 UPD_ICON_RES := $(O)/updater-icon.res.o
 else ifeq ($(PLATFORM),android)
 include android/android.mk
+else ifeq ($(PLATFORM),wasm)
+include wasm/wasm.mk
 else
 EXE      := $(B)/mhgurecomp
 OSFLAGS  :=
@@ -291,8 +294,8 @@ RT_CXX   += $(O)/rt/nvn/vulkan/ns_dlopen.o $(if $(filter arm64-v8a,$(ABI)),$(O)/
 endif
 endif
 
-all: $(EXE) $(GAMELIB_BUILD) $(UPDATER) $(if $(filter windows,$(PLATFORM)),bundle launcher) \
-     $(if $(ANDROID),apk,data licenses pipelist cjkfont)
+all: $(if $(WASM),$(EXE) $(GAMELIB_BUILD),$(EXE) $(GAMELIB_BUILD) $(UPDATER) $(if $(filter windows,$(PLATFORM)),bundle launcher) \
+     $(if $(ANDROID),apk,data licenses pipelist cjkfont))
 
 # Host-only INI/settings regression test: no game dump or generated code required.
 .PHONY: test-settings

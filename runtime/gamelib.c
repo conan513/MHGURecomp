@@ -172,6 +172,17 @@ static void check_file(const char *path) {
 
 bool gamelib_load(char *why, size_t why_size) {
     if (g_tables) return true;
+#ifdef MHGU_STATIC_GAMELIB
+    extern const GameLibTables *mhgugame_tables(void);
+    const GameLibTables *st = mhgugame_tables();
+    if (!st || st->abi != GAMELIB_ABI || !st->id || strcmp(st->id, GAMELIB_ID)) {
+        snprintf(why, why_size, "statically linked game code was built for another version of the runtime");
+        return false;
+    }
+    g_tables = st;
+    LOG("[gamelib] static (%u + %u functions)\n", *st->main_count, *st->sdk_count);
+    return true;
+#else
     char path[1100];
 #ifdef __ANDROID__
     const char *env = NULL;  // (always the APK's own: an environment there comes from env.txt, which other apps may write)
@@ -217,6 +228,7 @@ bool gamelib_load(char *why, size_t why_size) {
     g_tables = t;
     LOG("[gamelib] %s (%u + %u functions)\n", path, *t->main_count, *t->sdk_count);
     return true;
+#endif
 }
 
 const GameLibTables *gamelib_tables(void) { return g_tables; }

@@ -2,10 +2,12 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#ifndef __EMSCRIPTEN__
 #include <vulkan/vulkan.h>
+#endif
 #include "../../config.h"  // (MHGU_DUAL_SCREEN: Android builds)
 
-#ifdef MHGU_DUAL_SCREEN
+#if defined(MHGU_DUAL_SCREEN) && !defined(__EMSCRIPTEN__)
 // On while the bottom image is made: the panel is showing (second_display.c) or MHGU_BOTTOM_HUD_TEST is set. All the
 // frame path reads, so that with the feature off a draw costs one load and one branch not taken.
 extern volatile bool g_bottom_hud_on;
@@ -68,4 +70,8 @@ bool bottom_hud_take(void (*copy)(const uint32_t *rgba, uint32_t w, uint32_t h, 
 void bottom_hud_touch(bool down, uint32_t u, uint32_t v);
 // Input loop, each update: the touched panel's buttons added, its right stick in place of the pad's when it has one.
 void bottom_hud_touch_input(uint64_t *buttons, int32_t *rx, int32_t *ry);
+#else
+static const bool g_bottom_hud_on = false;
+static inline void bottom_hud_touch(bool down, uint32_t u, uint32_t v) { (void)down; (void)u; (void)v; }
+static inline void bottom_hud_touch_input(uint64_t *buttons, int32_t *rx, int32_t *ry) { (void)buttons; (void)rx; (void)ry; }
 #endif

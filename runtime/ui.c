@@ -253,7 +253,7 @@ static void set_fullscreen(bool on) {
 
 // The window's icon. Windows takes it from the exe (extras/icon/mhgurecomp.rc) and Android from the launcher icon, so only
 // Linux sets one: extras/icon/mhgurecomp-128.png, built into the program (the path is relative to the repo, where make runs).
-#if !defined(_WIN32) && !defined(__ANDROID__)
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 __asm__(".pushsection .rodata\n.globl mhgu_icon_png\nmhgu_icon_png:\n.incbin \"extras/icon/mhgurecomp-128.png\"\n"
         ".globl mhgu_icon_png_end\nmhgu_icon_png_end:\n.popsection");
 extern const unsigned char mhgu_icon_png[], mhgu_icon_png_end[];
@@ -425,7 +425,7 @@ void ui_init(void) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-#ifndef MHGU_NULL_BACKEND
+#if !defined(MHGU_NULL_BACKEND) && !defined(__EMSCRIPTEN__)
     flags |= SDL_WINDOW_VULKAN;
 #endif
     if (getenv("MHGU_HIDDEN")) flags |= SDL_WINDOW_HIDDEN;
@@ -477,16 +477,30 @@ void ui_toggle_fullscreen(void) {
     set_fullscreen(!(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
 }
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+static int g_ui_background;
+static void ui_tick(void) {
+    int background = g_ui_background;
+#else
 int ui_run(void) {
     int background = config_live_background_input();
     for (;;) {
+#endif
         int wanted_background = config_live_background_input();
         if (wanted_background != background) {
             SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, wanted_background ? "1" : "0");
             background = wanted_background;
         }
+#ifdef __EMSCRIPTEN__
+        g_ui_background = background;
+#endif
         SDL_Event e;
+#ifdef __EMSCRIPTEN__
+        if (SDL_PollEvent(&e)) {
+#else
         if (SDL_WaitEventTimeout(&e, 4)) {
+#endif
             do {
 #ifdef MHGU_DUAL_SCREEN
                 if (second_display_event(&e)) continue;  // (the bottom screen window's own: never the game's)
@@ -548,5 +562,15 @@ int ui_run(void) {
 #ifdef MHGU_DUAL_SCREEN
         second_display_tick();  // ([Dual Screen]: the bottom screen's window on PC, the Presentation asked for on Android)
 #endif
+#ifdef __EMSCRIPTEN__
+        { void wgpu_ui_present_tick(void); wgpu_ui_present_tick(); }
+}
+int ui_run(void) {
+    g_ui_background = config_live_background_input();
+    emscripten_set_main_loop(ui_tick, 0, 1);
+    return 0;
+}
+#else
     }
 }
+#endif

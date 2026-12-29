@@ -13,6 +13,9 @@
 #elif defined(__ANDROID__)
 #define GAMELIB_NAME "libmhgugame.so"  // (in the APK's lib/<abi>/, which only takes lib*.so)
 #define GAMELIB_EXPORT __attribute__((visibility("default")))
+#elif defined(__EMSCRIPTEN__)
+#define GAMELIB_NAME "mhgugame.wasm"
+#define GAMELIB_EXPORT __attribute__((visibility("default")))
 #else
 #define GAMELIB_NAME "mhgugame.so"
 #define GAMELIB_EXPORT __attribute__((visibility("default")))

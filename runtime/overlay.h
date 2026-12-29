@@ -5,7 +5,9 @@
 #include <stdint.h>
 
 #include <SDL3/SDL.h>
+#ifndef __EMSCRIPTEN__
 #include <vulkan/vulkan.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,6 +47,7 @@ void overlay_pad(const OverlayPad *p);
 // The game's thread, once a frame (after the plugins' forge_onUpdate): the overlay's frame, plugins' UI included.
 void overlay_frame(void *cpu);
 
+#ifndef __EMSCRIPTEN__
 // Render thread, inside the window image's render pass (runtime/nvn/vulkan/device.c, under the Vulkan lock).
 typedef struct {
     VkInstance inst;
@@ -60,6 +63,7 @@ void overlay_draw(VkCommandBuffer cb, const OverlayTarget *t);
 // Before the game's first frame (device.c's loading screen thread, under the Vulkan lock, inside the window image's
 // render pass): the loading indicator alone, on the black window.
 void overlay_loading(VkCommandBuffer cb, const OverlayTarget *t);
+#endif
 // (render thread, before the window image's frame begins) false: overlay_draw would draw nothing this frame - no
 // overlay window, notice or loading indicator (HDR then draws the game straight into the window image: device.c)
 bool overlay_busy(void);
@@ -69,9 +73,11 @@ bool overlay_busy(void);
 // the table is full. remove: false for an id that is not registered.
 uint64_t overlay_user_texture_add(uint32_t tex, const void *view);
 bool overlay_user_texture_remove(uint64_t id);
+#ifndef __EMSCRIPTEN__
 // device.c, each present, outside the render pass and before overlay_draw: view_of(texture, view or NULL) is the
 // registered texture's sampled Vulkan view now (VK_NULL_HANDLE: none)
 void overlay_user_textures_prepare(VkImageView (*view_of)(uint32_t tex, const void *view));
+#endif
 
 #ifdef __cplusplus
 }

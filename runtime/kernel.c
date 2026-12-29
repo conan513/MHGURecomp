@@ -247,11 +247,14 @@ static void thread_start(KThread *t) {
     // Guest recursion runs on the host stack: 256 MB. On Windows that comes from the linker's default (Makefile --stack),
     // reserved and committed as it is used: a stack size given here is committed whole, 5.4 GB for the game's 21 threads,
     // and with a small page file the game ran out of commit at start-up.
-#ifndef _WIN32
+#if defined(__EMSCRIPTEN__)
+    pthread_attr_setstacksize(&attr, 4ull << 20);
+#elif !defined(_WIN32)
     pthread_attr_setstacksize(&attr, 256ull << 20);
 #endif
     t->started = true;
-    pthread_create(&t->host, &attr, thread_main, t);
+    int rc = pthread_create(&t->host, &attr, thread_main, t);
+    if (rc != 0) LOG("[kernel] FATAL: pthread_create failed for handle %x (rc=%d)\n", t->handle, rc);
     pthread_attr_destroy(&attr);
 }
 
@@ -526,7 +529,15 @@ static uint64_t get_info(uint32_t id0, uint32_t handle, uint64_t id1, uint32_t *
     case 8: return 0;                                    // debugger attached
     case 9: return 0;                                    // resource limit
     case 10: return 0;                                   // idle ticks
-    case 11: return ((uint64_t)arc4random() << 32) | arc4random();
+    case 11: {
+#ifdef __EMSCRIPTEN__
+        uint64_t r = plat_now_ns() ^ ((uint64_t)(uintptr_t)&r << 17);
+        r ^= r >> 12; r ^= r << 25; r ^= r >> 27;
+        return r * 2685821657736338717ull;
+#else
+        return ((uint64_t)arc4random() << 32) | arc4random();
+#endif
+    }
     case 12: return MAIN_BASE;                           // address space
     case 13: return GUEST_SPACE - MAIN_BASE;
     case 14: return STACK_BASE;
