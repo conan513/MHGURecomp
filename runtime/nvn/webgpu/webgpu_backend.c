@@ -38,11 +38,23 @@ WgpuState g_wgpu = {
 static volatile int g_adapter_done;
 static volatile int g_device_done;
 
-// Fallback WebGPU resources (1x1 white texture, default sampler, zero UBO, rscale/ltint/alpha_ref)
+// Fallback WebGPU resources (1x1 white textures per dimension, default samplers, zero UBO, rscale/ltint/alpha_ref)
 static WGPUTexture g_dummy_tex;
 static WGPUTextureView g_dummy_view;
+static WGPUTexture g_dummy_tex_1d;
+static WGPUTextureView g_dummy_view_1d;
+static WGPUTexture g_dummy_tex_3d;
+static WGPUTextureView g_dummy_view_3d;
+static WGPUTexture g_dummy_tex_cube;
+static WGPUTextureView g_dummy_view_cube;
+static WGPUTextureView g_dummy_view_cube_arr;
+static WGPUTextureView g_dummy_view_2d_arr;
+static WGPUTexture g_dummy_tex_depth;
+static WGPUTextureView g_dummy_view_depth;
 static WGPUSampler g_dummy_samp;
+static WGPUSampler g_dummy_cmp_samp;
 static WGPUBuffer g_zero_ubo;
+static WGPUBuffer g_zero_ssbo;
 static WGPUBuffer g_rscale_ubo;
 static WGPUBuffer g_tint_ubo;
 static WGPUBuffer g_alpha_ref_ubo;
@@ -50,29 +62,92 @@ static WGPUBuffer g_alpha_ref_ubo;
 static void on_device_error(WGPUDevice const *device, WGPUErrorType type, WGPUStringView message, void *userdata1, void *userdata2);
 static void configure_surface(uint32_t width, uint32_t height);
 
+static WGPUTexture make_white_tex(WGPUTextureDimension dim, uint32_t depth_or_layers) {
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.size = (WGPUExtent3D){1, 1, depth_or_layers};
+    td.mipLevelCount = 1;
+    td.sampleCount = 1;
+    td.dimension = dim;
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    WGPUTexture tex = wgpuDeviceCreateTexture(g_wgpu.device, &td);
+    if (!tex) return NULL;
+    const uint8_t white[4] = {255, 255, 255, 255};
+    WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+    layout.bytesPerRow = 4;
+    layout.rowsPerImage = 1;
+    WGPUExtent3D ext = {1, 1, 1};
+    for (uint32_t z = 0; z < depth_or_layers; z++) {
+        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        dst.texture = tex;
+        dst.origin = (WGPUOrigin3D){0, 0, z};
+        wgpuQueueWriteTexture(g_wgpu.queue, &dst, white, 4, &layout, &ext);
+    }
+    return tex;
+}
+
+static WGPUTextureView dummy_view_for(uint8_t textype, bool shadow) {
+    if (shadow) return g_dummy_view_depth ? g_dummy_view_depth : g_dummy_view;
+    switch (textype) {
+        case TEXTYPE_1D:         return g_dummy_view_1d ? g_dummy_view_1d : g_dummy_view;
+        case TEXTYPE_3D:         return g_dummy_view_3d ? g_dummy_view_3d : g_dummy_view;
+        case TEXTYPE_CUBE:       return g_dummy_view_cube ? g_dummy_view_cube : g_dummy_view;
+        case TEXTYPE_2D_ARRAY:   return g_dummy_view_2d_arr ? g_dummy_view_2d_arr : g_dummy_view;
+        case TEXTYPE_CUBE_ARRAY: return g_dummy_view_cube_arr ? g_dummy_view_cube_arr : g_dummy_view;
+        default:                 return g_dummy_view;
+    }
+}
+
 static void create_fallback_resources(void) {
     if (!g_wgpu.device || !g_wgpu.queue) return;
 
-    // 1x1 white RGBA8 texture
-    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
-    td.size = (WGPUExtent3D){1, 1, 1};
-    td.mipLevelCount = 1;
-    td.sampleCount = 1;
-    td.dimension = WGPUTextureDimension_2D;
-    td.format = WGPUTextureFormat_RGBA8Unorm;
-    td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-    g_dummy_tex = wgpuDeviceCreateTexture(g_wgpu.device, &td);
-    if (g_dummy_tex) {
-        const uint8_t white[4] = {255, 255, 255, 255};
-        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-        dst.texture = g_dummy_tex;
-        WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-        layout.bytesPerRow = 4;
-        layout.rowsPerImage = 1;
-        WGPUExtent3D ext = {1, 1, 1};
-        wgpuQueueWriteTexture(g_wgpu.queue, &dst, white, 4, &layout, &ext);
-        g_dummy_view = wgpuTextureCreateView(g_dummy_tex, NULL);
+    g_dummy_tex = make_white_tex(WGPUTextureDimension_2D, 1);
+    if (g_dummy_tex) g_dummy_view = wgpuTextureCreateView(g_dummy_tex, NULL);
+
+    g_dummy_tex_1d = make_white_tex(WGPUTextureDimension_1D, 1);
+    if (g_dummy_tex_1d) {
+        WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+        vd.dimension = WGPUTextureViewDimension_1D;
+        vd.format = WGPUTextureFormat_RGBA8Unorm;
+        vd.mipLevelCount = 1;
+        vd.arrayLayerCount = 1;
+        g_dummy_view_1d = wgpuTextureCreateView(g_dummy_tex_1d, &vd);
     }
+
+    g_dummy_tex_3d = make_white_tex(WGPUTextureDimension_3D, 1);
+    if (g_dummy_tex_3d) {
+        WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+        vd.dimension = WGPUTextureViewDimension_3D;
+        vd.format = WGPUTextureFormat_RGBA8Unorm;
+        vd.mipLevelCount = 1;
+        vd.arrayLayerCount = 1;
+        g_dummy_view_3d = wgpuTextureCreateView(g_dummy_tex_3d, &vd);
+    }
+
+    g_dummy_tex_cube = make_white_tex(WGPUTextureDimension_2D, 6);
+    if (g_dummy_tex_cube) {
+        WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+        vd.format = WGPUTextureFormat_RGBA8Unorm;
+        vd.mipLevelCount = 1;
+        vd.dimension = WGPUTextureViewDimension_Cube;
+        vd.arrayLayerCount = 6;
+        g_dummy_view_cube = wgpuTextureCreateView(g_dummy_tex_cube, &vd);
+        vd.dimension = WGPUTextureViewDimension_CubeArray;
+        g_dummy_view_cube_arr = wgpuTextureCreateView(g_dummy_tex_cube, &vd);
+        vd.dimension = WGPUTextureViewDimension_2DArray;
+        vd.arrayLayerCount = 1;
+        g_dummy_view_2d_arr = wgpuTextureCreateView(g_dummy_tex_cube, &vd);
+    }
+
+    WGPUTextureDescriptor dtd = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    dtd.size = (WGPUExtent3D){1, 1, 1};
+    dtd.mipLevelCount = 1;
+    dtd.sampleCount = 1;
+    dtd.dimension = WGPUTextureDimension_2D;
+    dtd.format = WGPUTextureFormat_Depth32Float;
+    dtd.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment;
+    g_dummy_tex_depth = wgpuDeviceCreateTexture(g_wgpu.device, &dtd);
+    if (g_dummy_tex_depth) g_dummy_view_depth = wgpuTextureCreateView(g_dummy_tex_depth, NULL);
 
     WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT;
     sd.minFilter = WGPUFilterMode_Linear;
@@ -82,14 +157,20 @@ static void create_fallback_resources(void) {
     sd.addressModeW = WGPUAddressMode_ClampToEdge;
     g_dummy_samp = wgpuDeviceCreateSampler(g_wgpu.device, &sd);
 
-    // 64 KB zeroed fallback uniform buffer
+    sd.compare = WGPUCompareFunction_LessEqual;
+    g_dummy_cmp_samp = wgpuDeviceCreateSampler(g_wgpu.device, &sd);
+
+    // 64 KB zeroed fallback uniform & storage buffers
     WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
     bd.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
     bd.size = 65536;
     g_zero_ubo = wgpuDeviceCreateBuffer(g_wgpu.device, &bd);
 
-    // Default rscale buffer: 67 x vec4<f32>
-    // [0] = (1, 1, 0, 0) scale/offset, [1..64] = (1,1,1,1), [66] = (-1,0,0,0) front-facing mask helper
+    bd.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+    bd.size = 65536;
+    g_zero_ssbo = wgpuDeviceCreateBuffer(g_wgpu.device, &bd);
+
+    // Default rscale buffer (read-only storage to stay under 12 UBO/stage limit): 67 x vec4<f32>
     float rscale[67 * 4];
     memset(rscale, 0, sizeof(rscale));
     rscale[0] = 1.0f; rscale[1] = 1.0f; rscale[2] = 0.0f; rscale[3] = 0.0f;
@@ -98,6 +179,7 @@ static void create_fallback_resources(void) {
         rscale[i * 4 + 2] = 1.0f; rscale[i * 4 + 3] = 1.0f;
     }
     rscale[66 * 4 + 0] = -1.0f;
+    bd.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
     bd.size = sizeof(rscale);
     g_rscale_ubo = wgpuDeviceCreateBuffer(g_wgpu.device, &bd);
     if (g_rscale_ubo) wgpuQueueWriteBuffer(g_wgpu.queue, g_rscale_ubo, 0, rscale, sizeof(rscale));
@@ -302,17 +384,26 @@ static void wgpu_drain_program_queue(void) {
 // ============================================================================
 // Double-buffered CPU frame snapshot recorder (guest thread -> WebGPU thread)
 // ============================================================================
-enum { FOP_CLEAR = 1, FOP_DRAW = 2 };
+enum { FOP_CLEAR = 1, FOP_CLEAR_DEPTH = 2, FOP_DRAW = 3 };
 
 typedef struct WgpuSliceRef {
     uint32_t off;  // offset inside frame arena
     uint32_t size; // byte size (0 = empty)
 } WgpuSliceRef;
 
+typedef struct WgpuDedupEntry {
+    uint64_t addr;
+    uint32_t size;
+    WgpuSliceRef ref;
+} WgpuDedupEntry;
+
+#define FRAME_DEDUP_MAX 256
+
 typedef struct WgpuFrameOp {
     uint8_t kind;
     bool indexed;
     uint8_t idx_type; // 0=u8, 1=u16, 2=u32
+    uint8_t ncolor;
     uint32_t mode;
     uint32_t first;
     uint32_t count;
@@ -323,17 +414,21 @@ typedef struct WgpuFrameOp {
     NvnTexture *rt0;
     NvnTexture *depth;
     float clear_rgba[4];
+    float clear_depth;
     float viewport[4];
     int32_t scissor[4];
+    float depth_range[2];
     uint32_t attrib[16];
     int nattrib;
     uint32_t stream[16][2];
     int nstream;
     uint8_t color_state[4];
     uint8_t blend[8][8];
+    float blend_color[4];
     uint32_t channel_mask;
     uint8_t ds[8];
     uint8_t poly[4];
+    float poly_offset[3];
     float alpha_ref;
     WgpuSliceRef ib;
     WgpuSliceRef vb[16];
@@ -349,6 +444,9 @@ typedef struct WgpuFrame {
     WgpuFrameOp *ops;
     uint32_t num_ops;
     uint32_t cap_ops;
+    WgpuDedupEntry dedup[FRAME_DEDUP_MAX];
+    uint32_t num_dedup;
+    bool arena_overflow;
     bool has_data;
 } WgpuFrame;
 
@@ -360,6 +458,8 @@ static pthread_mutex_t g_frame_lock = PTHREAD_MUTEX_INITIALIZER;
 static void frame_reset(WgpuFrame *f) {
     f->arena_used = 0;
     f->num_ops = 0;
+    f->num_dedup = 0;
+    f->arena_overflow = false;
     f->has_data = false;
 }
 
@@ -370,9 +470,9 @@ static WgpuSliceRef frame_alloc_copy(WgpuFrame *f, const void *src, size_t size)
     if (align_off + size > f->arena_cap) {
         size_t ncap = f->arena_cap ? f->arena_cap * 2 : (8u << 20);
         while (ncap < align_off + size) ncap *= 2;
-        if (ncap > (64u << 20)) return ref; // hard cap per frame to avoid runaway memory
+        if (ncap > (128u << 20)) { f->arena_overflow = true; return ref; }
         uint8_t *na = (uint8_t *)realloc(f->arena, ncap);
-        if (!na) return ref;
+        if (!na) { f->arena_overflow = true; return ref; }
         f->arena = na;
         f->arena_cap = ncap;
     }
@@ -381,6 +481,24 @@ static WgpuSliceRef frame_alloc_copy(WgpuFrame *f, const void *src, size_t size)
     ref.off = (uint32_t)align_off;
     ref.size = (uint32_t)size;
     return ref;
+}
+
+// Deduplicate identical (guest addr, size) VB snapshots within a single frame.
+// Static mesh vertex pools (often 2-8 MB) are shared across dozens of draws;
+// copying each pool once cuts arena usage by 20x and avoids silent VB truncation.
+static WgpuSliceRef frame_alloc_copy_vb(WgpuFrame *f, uint64_t addr, uint32_t size) {
+    for (uint32_t i = 0; i < f->num_dedup; i++) {
+        if (f->dedup[i].addr == addr && f->dedup[i].size >= size) {
+            WgpuSliceRef r = f->dedup[i].ref;
+            r.size = size;
+            return r;
+        }
+    }
+    WgpuSliceRef r = frame_alloc_copy(f, G2H((uint32_t)addr), (size_t)size);
+    if (r.size && f->num_dedup < FRAME_DEDUP_MAX) {
+        f->dedup[f->num_dedup++] = (WgpuDedupEntry){addr, size, r};
+    }
+    return r;
 }
 
 static WgpuFrameOp *frame_push_op(WgpuFrame *f, uint8_t kind) {
@@ -411,19 +529,23 @@ static void record_draw(CmdRec *r, bool indexed) {
     op->indexed = indexed;
     op->mode = (uint32_t)r->x[0];
     op->program = g_wgpu.ds.program;
-    op->rt0 = (NvnTexture *)(uintptr_t)g_wgpu.ds.rt_tex[0];
+    op->ncolor = (uint8_t)(g_wgpu.ds.rt_count > 8 ? 8 : g_wgpu.ds.rt_count);
+    op->rt0 = op->ncolor ? (NvnTexture *)(uintptr_t)g_wgpu.ds.rt_tex[0] : NULL;
     op->depth = (NvnTexture *)(uintptr_t)g_wgpu.ds.depth_tex;
     memcpy(op->viewport, g_wgpu.ds.viewport, sizeof(op->viewport));
     memcpy(op->scissor, g_wgpu.ds.scissor, sizeof(op->scissor));
+    memcpy(op->depth_range, g_wgpu.ds.depth_range, sizeof(op->depth_range));
     op->nattrib = g_wgpu.ds.nattrib > 16 ? 16 : g_wgpu.ds.nattrib;
     memcpy(op->attrib, g_wgpu.ds.attrib, (size_t)op->nattrib * 4);
     op->nstream = g_wgpu.ds.nstream > 16 ? 16 : g_wgpu.ds.nstream;
     memcpy(op->stream, g_wgpu.ds.stream, (size_t)op->nstream * 8);
     memcpy(op->color_state, g_wgpu.ds.color_state, 4);
     memcpy(op->blend, g_wgpu.ds.blend, sizeof(op->blend));
+    memcpy(op->blend_color, g_wgpu.ds.blend_color, sizeof(op->blend_color));
     op->channel_mask = g_wgpu.ds.channel_mask;
     memcpy(op->ds, g_wgpu.ds.ds, 8);
     memcpy(op->poly, g_wgpu.ds.poly, 4);
+    memcpy(op->poly_offset, g_wgpu.ds.poly_offset, sizeof(op->poly_offset));
     op->alpha_ref = g_wgpu.ds.alpha_ref;
 
     if (indexed) {
@@ -436,7 +558,20 @@ static void record_draw(CmdRec *r, bool indexed) {
         uint32_t elem_sz = op->idx_type == 0 ? 1u : (op->idx_type == 1 ? 2u : 4u);
         uint64_t ib_bytes = (uint64_t)op->count * elem_sz;
         if (ib_bytes > 0 && ib_bytes <= (4u << 20) && guest_ok(ib_addr, ib_bytes)) {
-            op->ib = frame_alloc_copy(&g_rec_frame, G2H((uint32_t)ib_addr), (size_t)ib_bytes);
+            if (op->idx_type == 0) {
+                // Widen u8 indices to u16 (WebGPU has no Uint8 index format).
+                uint32_t n = op->count;
+                const uint8_t *src = (const uint8_t *)G2H((uint32_t)ib_addr);
+                uint16_t *tmp = (uint16_t *)malloc((size_t)n * 2);
+                if (tmp) {
+                    for (uint32_t k = 0; k < n; k++) tmp[k] = src[k];
+                    op->ib = frame_alloc_copy(&g_rec_frame, tmp, (size_t)n * 2);
+                    op->idx_type = 1;
+                    free(tmp);
+                }
+            } else {
+                op->ib = frame_alloc_copy(&g_rec_frame, G2H((uint32_t)ib_addr), (size_t)ib_bytes);
+            }
         }
     } else {
         op->first = (uint32_t)r->x[1];
@@ -445,14 +580,14 @@ static void record_draw(CmdRec *r, bool indexed) {
         op->instances = r->x[4] ? (uint32_t)r->x[4] : 1u;
     }
 
-    // Snapshot active vertex buffers (capped conservatively per draw)
+    // Snapshot active vertex buffers (deduplicated per frame so multi-MB pools are copied once).
     for (int s = 0; s < 16; s++) {
         uint64_t va = g_wgpu.ds.vbuf_addr[s];
         uint64_t vsz = g_wgpu.ds.vbuf_size[s];
         if (!va || !vsz) continue;
-        if (vsz > (512u << 10)) vsz = (512u << 10);
+        if (vsz > (16u << 20)) vsz = (16u << 20);
         if (guest_ok(va, vsz)) {
-            op->vb[s] = frame_alloc_copy(&g_rec_frame, G2H((uint32_t)va), (size_t)vsz);
+            op->vb[s] = frame_alloc_copy_vb(&g_rec_frame, va, (uint32_t)vsz);
         }
     }
 
@@ -477,7 +612,10 @@ static void record_draw(CmdRec *r, bool indexed) {
             uint32_t tic = (uint32_t)(h & 0xFFFFFu);
             uint32_t tsc = (uint32_t)((h >> 20) & 0xFFFu);
             if (g_wgpu.ds.tpool && tic < (uint32_t)g_wgpu.ds.tpool->count) {
-                op->tex[st][t] = ((NvnTexEntry *)g_wgpu.ds.tpool->entries)[tic].tex;
+                NvnTexture *cand = ((NvnTexEntry *)g_wgpu.ds.tpool->entries)[tic].tex;
+                if (cand && cand->width > 0 && cand->width <= 8192 && cand->height > 0 && cand->height <= 8192) {
+                    op->tex[st][t] = cand;
+                }
             }
             if (g_wgpu.ds.spool && tsc < (uint32_t)g_wgpu.ds.spool->count) {
                 op->samp[st][t] = &((NvnSamplerDesc *)g_wgpu.ds.spool->entries)[tsc];
@@ -560,10 +698,10 @@ static void exec_cmd_list(uint64_t addr, int depth) {
                 break;
             case CMD_SET_RENDER_TARGETS: {
                 const RtRec *rt = (const RtRec *)r->extra;
-                g_wgpu.ds.rt_count = 0;
+                int ncolor = r->x[0] > 8 ? 8 : (int)r->x[0];
+                g_wgpu.ds.rt_count = ncolor;
                 for (int i = 0; i < 8; i++) {
-                    g_wgpu.ds.rt_tex[i] = rt->tex[i];
-                    if (rt->tex[i]) g_wgpu.ds.rt_count = i + 1;
+                    g_wgpu.ds.rt_tex[i] = (i < ncolor) ? rt->tex[i] : 0;
                 }
                 g_wgpu.ds.depth_tex = rt->depth;
                 break;
@@ -576,6 +714,9 @@ static void exec_cmd_list(uint64_t addr, int depth) {
                 break;
             case CMD_SET_DEPTH_RANGES:
                 if (r->size >= sizeof(CmdRec) + 8) memcpy(g_wgpu.ds.depth_range, r->extra, 8);
+                break;
+            case CMD_SET_POLYGON_OFFSET:
+                memcpy(g_wgpu.ds.poly_offset, r->f, sizeof(g_wgpu.ds.poly_offset));
                 break;
             case CMD_SET_BLEND_COLOR:
                 if (r->size >= sizeof(CmdRec) + 16) memcpy(g_wgpu.ds.blend_color, r->extra, 16);
@@ -611,9 +752,15 @@ static void exec_cmd_list(uint64_t addr, int depth) {
                 }
                 g_wgpu.clears++;
                 break;
-            case CMD_CLEAR_DEPTH_STENCIL:
+            case CMD_CLEAR_DEPTH_STENCIL: {
+                WgpuFrameOp *op = frame_push_op(&g_rec_frame, FOP_CLEAR_DEPTH);
+                if (op) {
+                    op->depth = (NvnTexture *)(uintptr_t)g_wgpu.ds.depth_tex;
+                    op->clear_depth = r->f[0];
+                }
                 g_wgpu.clears++;
                 break;
+            }
             case CMD_DRAW_ARRAYS:
                 if (g_wgpu.ds.render_enable) {
                     g_wgpu.draws++;
@@ -706,6 +853,90 @@ void backend_present(NvnTexture *tex) {
     plat_sleep_until_ns(plat_now_ns() + 16666667ull);
 }
 
+static WGPUTexture g_discard_scratch_tex[4];
+static WGPUTextureView g_discard_scratch_view[4];
+static uint32_t g_discard_scratch_w[4], g_discard_scratch_h[4];
+
+static WGPUTextureView get_discard_scratch_view(uint32_t w, uint32_t h) {
+    if (!g_wgpu.device || !w || !h) return NULL;
+    for (int i = 0; i < 4; i++) {
+        if (g_discard_scratch_view[i] && g_discard_scratch_w[i] == w && g_discard_scratch_h[i] == h) {
+            return g_discard_scratch_view[i];
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        if (!g_discard_scratch_tex[i]) {
+            WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+            td.size = (WGPUExtent3D){w, h, 1};
+            td.mipLevelCount = 1;
+            td.sampleCount = 1;
+            td.dimension = WGPUTextureDimension_2D;
+            td.format = WGPUTextureFormat_RGBA8Unorm;
+            td.usage = WGPUTextureUsage_RenderAttachment;
+            g_discard_scratch_tex[i] = wgpuDeviceCreateTexture(g_wgpu.device, &td);
+            if (g_discard_scratch_tex[i]) {
+                g_discard_scratch_view[i] = wgpuTextureCreateView(g_discard_scratch_tex[i], NULL);
+                g_discard_scratch_w[i] = w;
+                g_discard_scratch_h[i] = h;
+                return g_discard_scratch_view[i];
+            }
+            break;
+        }
+    }
+    return NULL;
+}
+
+static bool stage_needs_rt_snap(const WgpuFrameOp *op, const WgpuProgram *wp, int stage_idx, NvnTexture *cur_rt) {
+    if (!cur_rt) return false;
+    for (int i = 0; i < wp->ntex[stage_idx]; i++) {
+        const ShaderTexture *st = &wp->tex[stage_idx][i];
+        if (st->shadow || st->type != TEXTYPE_2D) continue;
+        int slot = ((int)st->handle_offset - 0x20) / 8;
+        NvnTexture *nt = (slot >= 0 && slot < 32) ? op->tex[stage_idx][slot] : NULL;
+        if (nt == cur_rt) return true;
+    }
+    return false;
+}
+
+static void wgpu_rt_snapshot(WGPUCommandEncoder enc, WgpuTexture *rwt) {
+    if (!enc || !rwt || !rwt->texture || rwt->is_depth) return;
+    if (!rwt->snap_tex) {
+        WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        td.size = (WGPUExtent3D){rwt->width, rwt->height, 1};
+        td.mipLevelCount = 1;
+        td.sampleCount = 1;
+        td.dimension = WGPUTextureDimension_2D;
+        td.format = rwt->format;
+        td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        rwt->snap_tex = wgpuDeviceCreateTexture(g_wgpu.device, &td);
+        if (rwt->snap_tex) rwt->snap_view = wgpuTextureCreateView(rwt->snap_tex, NULL);
+    }
+    if (!rwt->snap_tex) return;
+    WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture = rwt->texture;
+    WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    dst.texture = rwt->snap_tex;
+    WGPUExtent3D ext = {rwt->width, rwt->height, 1};
+    wgpuCommandEncoderCopyTextureToTexture(enc, &src, &dst, &ext);
+}
+
+static bool stage_needs_depth_float(const WgpuFrameOp *op, const WgpuProgram *wp, int stage_idx,
+                                    NvnTexture *cur_rt, NvnTexture *cur_depth, WgpuTexture **out_dwt) {
+    for (int i = 0; i < wp->ntex[stage_idx]; i++) {
+        const ShaderTexture *st = &wp->tex[stage_idx][i];
+        if (st->shadow || st->type != TEXTYPE_2D) continue;
+        int slot = ((int)st->handle_offset - 0x20) / 8;
+        NvnTexture *nt = (slot >= 0 && slot < 32) ? op->tex[stage_idx][slot] : NULL;
+        if (!nt || nt == cur_rt || nt == cur_depth) continue;
+        WgpuTexture *wt = wgpu_tex_get(nt);
+        if (wt && wt->is_depth && wt->depth_sample_view && wt->depth_float_dirty) {
+            if (out_dwt) *out_dwt = wt;
+            return true;
+        }
+    }
+    return false;
+}
+
 // Build a WGPUBindGroup for one stage (0=VS, 1=FS) matching wp->bgl[stage_idx].
 static WGPUBindGroup build_stage_bg(const WgpuFrameOp *op, const WgpuProgram *wp, int stage_idx, const uint8_t *arena,
                                     NvnTexture *cur_rt, NvnTexture *cur_depth) {
@@ -715,7 +946,9 @@ static WGPUBindGroup build_stage_bg(const WgpuFrameOp *op, const WgpuProgram *wp
 
     for (int i = 0; i < 18 && n < 64; i++) {
         if (!(wp->cbuf_mask[stage_idx] & (1u << i))) continue;
-        WGPUBuffer buf = g_zero_ubo;
+        bool is_ssbo = (wp->cbuf_storage_mask[stage_idx] & (1u << i)) != 0;
+        WGPUBufferUsage b_usage = is_ssbo ? WGPUBufferUsage_Storage : WGPUBufferUsage_Uniform;
+        WGPUBuffer buf = is_ssbo ? g_zero_ssbo : g_zero_ubo;
         uint64_t off = 0;
         uint64_t sz = (uint64_t)wp->cbuf_nvec[stage_idx][i] * 16u;
         if (sz == 0) sz = 256;
@@ -724,15 +957,11 @@ static WGPUBindGroup build_stage_bg(const WgpuFrameOp *op, const WgpuProgram *wp
         if (i == 1 && op->program) {
             // Shader compiler constants stored after the shader code (matches vulkan/exec.c:3709)
             const NvnShaderStage *ss = &op->program->stages[stage_idx];
-            uint64_t csz = ss->const_size ? ss->const_size : 16;
-            if (csz < sz) csz = sz;
-            if (csz <= 65536 && guest_ok(ss->code_addr + ss->const_offset, ss->const_size ? ss->const_size : 16)) {
-                static uint8_t c1_pad[65536];
-                uint64_t copy_n = ss->const_size ? ss->const_size : 16;
-                if (copy_n > csz) copy_n = csz;
-                memcpy(c1_pad, G2H((uint32_t)(ss->code_addr + ss->const_offset)), (size_t)copy_n);
-                if (copy_n < csz) memset(c1_pad + copy_n, 0, (size_t)(csz - copy_n));
-                WgpuBufferSlice bs = wgpu_buf_upload(c1_pad, csz, WGPUBufferUsage_Uniform, 256);
+            uint64_t copy_n = ss->const_size ? ss->const_size : 16;
+            uint64_t csz = copy_n < sz ? sz : copy_n;
+            if (csz <= 65536 && guest_ok(ss->code_addr + ss->const_offset, copy_n)) {
+                WgpuBufferSlice bs = wgpu_buf_upload_padded(
+                    G2H((uint32_t)(ss->code_addr + ss->const_offset)), copy_n, csz, b_usage, 256);
                 if (bs.buffer) { buf = bs.buffer; off = bs.offset; sz = csz; }
             }
         } else if (i >= 3) {
@@ -742,16 +971,9 @@ static WGPUBindGroup build_stage_bg(const WgpuFrameOp *op, const WgpuProgram *wp
             if (sr && sr->size > 0 && arena) {
                 uint64_t upload_sz = sr->size > sz ? sr->size : sz;
                 if (upload_sz <= 65536) {
-                    static uint8_t padded[65536];
-                    if (sr->size < upload_sz) {
-                        memcpy(padded, arena + sr->off, sr->size);
-                        memset(padded + sr->size, 0, (size_t)(upload_sz - sr->size));
-                        WgpuBufferSlice bs = wgpu_buf_upload(padded, upload_sz, WGPUBufferUsage_Uniform, 256);
-                        if (bs.buffer) { buf = bs.buffer; off = bs.offset; sz = upload_sz; }
-                    } else {
-                        WgpuBufferSlice bs = wgpu_buf_upload(arena + sr->off, sr->size, WGPUBufferUsage_Uniform, 256);
-                        if (bs.buffer) { buf = bs.buffer; off = bs.offset; sz = sr->size; }
-                    }
+                    WgpuBufferSlice bs = wgpu_buf_upload_padded(
+                        arena + sr->off, sr->size, upload_sz, b_usage, 256);
+                    if (bs.buffer) { buf = bs.buffer; off = bs.offset; sz = upload_sz; }
                 }
             }
         }
@@ -780,7 +1002,7 @@ static WGPUBindGroup build_stage_bg(const WgpuFrameOp *op, const WgpuProgram *wp
     }
     if (wp->uses_alpha_ref[stage_idx] && n < 64) {
         float ar[4] = {op->alpha_ref, 0.0f, 0.0f, 0.0f};
-        WgpuBufferSlice bs = wgpu_buf_upload(ar, sizeof(ar), WGPUBufferUsage_Uniform, 256);
+        WgpuBufferSlice bs = wgpu_buf_upload(ar, sizeof(ar), WGPUBufferUsage_Storage, 256);
         memset(&entries[n], 0, sizeof(entries[n]));
         entries[n].binding = ALPHA_REF_BUFFER_INDEX;
         entries[n].buffer = bs.buffer ? bs.buffer : g_alpha_ref_ubo;
@@ -788,39 +1010,66 @@ static WGPUBindGroup build_stage_bg(const WgpuFrameOp *op, const WgpuProgram *wp
         entries[n].size = 16;
         n++;
     }
-    for (int i = 0; i < wp->ntex[stage_idx] && n + 1 < 64; i++) {
-        const ShaderTexture *st = &wp->tex[stage_idx][i];
-        int slot = ((int)st->handle_offset - 0x20) / 8;
-        NvnTexture *nt = (slot >= 0 && slot < 32) ? op->tex[stage_idx][slot] : NULL;
-        NvnSamplerDesc *ns = (slot >= 0 && slot < 32) ? op->samp[stage_idx][slot] : NULL;
-        WGPUTextureView tv = g_dummy_view;
-        WGPUSampler sp = g_dummy_samp;
-        if (nt && nt != cur_rt && nt != cur_depth) {
-            WgpuTexture *wt = wgpu_tex_get(nt);
-            if (wt) {
-                if (!wt->uploaded && !wt->is_depth) wgpu_tex_upload(nt, wt);
-                if (wt->is_depth) {
-                    if (st->shadow && wt->depth_sample_view) tv = wt->depth_sample_view;
-                    // Non-shadow float sampler cannot sample multi-aspect DepthStencil; leave g_dummy_view.
-                } else if (!st->shadow && wt->view && wt->depth == 1) {
-                    tv = wt->view;
+        uint32_t dummy_mask = 0;
+        for (int i = 0; i < wp->ntex[stage_idx] && n + 1 < 64; i++) {
+            const ShaderTexture *st = &wp->tex[stage_idx][i];
+            int slot = ((int)st->handle_offset - 0x20) / 8;
+            NvnTexture *nt = (slot >= 0 && slot < 32) ? op->tex[stage_idx][slot] : NULL;
+            NvnSamplerDesc *ns = (slot >= 0 && slot < 32) ? op->samp[stage_idx][slot] : NULL;
+            WGPUTextureViewDimension expect_dim = WGPUTextureViewDimension_2D;
+            switch (st->type) {
+                case TEXTYPE_1D:         expect_dim = WGPUTextureViewDimension_1D; break;
+                case TEXTYPE_3D:         expect_dim = WGPUTextureViewDimension_3D; break;
+                case TEXTYPE_CUBE:       expect_dim = WGPUTextureViewDimension_Cube; break;
+                case TEXTYPE_2D_ARRAY:   expect_dim = WGPUTextureViewDimension_2DArray; break;
+                case TEXTYPE_CUBE_ARRAY: expect_dim = WGPUTextureViewDimension_CubeArray; break;
+                default:                 expect_dim = WGPUTextureViewDimension_2D; break;
+            }
+            WGPUTextureView tv = dummy_view_for(st->type, st->shadow);
+            WGPUSampler sp = st->shadow ? g_dummy_cmp_samp : g_dummy_samp;
+            bool used_real = false;
+            if (nt && nt != cur_depth) {
+                WgpuTexture *wt = wgpu_tex_get(nt);
+                if (wt) {
+                    if (nt == cur_rt) {
+                        if (!wt->is_depth && !st->shadow && expect_dim == WGPUTextureViewDimension_2D && wt->snap_view) {
+                            tv = wt->snap_view;
+                            used_real = true;
+                        }
+                    } else {
+                        if (!wt->is_depth && !wt->is_rt) wgpu_tex_sync(nt, wt, g_wgpu.frames);
+                        if (wt->is_depth) {
+                            if (st->shadow && expect_dim == WGPUTextureViewDimension_2D && wt->depth_sample_view) {
+                                tv = wt->depth_sample_view;
+                                used_real = true;
+                            } else if (!st->shadow && expect_dim == WGPUTextureViewDimension_2D && wt->depth_float_view) {
+                                tv = wt->depth_float_view;
+                                used_real = true;
+                            }
+                        } else if (!st->shadow && !wt->is_uint && !wt->is_sint &&
+                                   wt->view && wt->view_dim == expect_dim) {
+                            tv = wt->view;
+                            used_real = true;
+                        }
+                    }
                 }
             }
-        }
-        if (ns && !st->shadow) {
-            WGPUSampler ms = wgpu_sampler_get(ns);
-            if (ms) sp = ms;
-        }
-        memset(&entries[n], 0, sizeof(entries[n]));
-        entries[n].binding = (uint32_t)(32 + i);
-        entries[n].textureView = tv;
-        n++;
+            if (!used_real) dummy_mask |= (1u << i);
+            if (ns) {
+                WGPUSampler ms = st->shadow ? wgpu_sampler_get_cmp(ns) : wgpu_sampler_get(ns);
+                if (ms) sp = ms;
+            }
+            memset(&entries[n], 0, sizeof(entries[n]));
+            entries[n].binding = (uint32_t)(32 + i);
+            entries[n].textureView = tv;
+            n++;
 
-        memset(&entries[n], 0, sizeof(entries[n]));
-        entries[n].binding = (uint32_t)(96 + i);
-        entries[n].sampler = sp;
-        n++;
-    }
+            memset(&entries[n], 0, sizeof(entries[n]));
+            entries[n].binding = (uint32_t)(96 + i);
+            entries[n].sampler = sp;
+            n++;
+        }
+        (void)dummy_mask;
 
     WGPUBindGroupDescriptor bgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     bgd.layout = wp->bgl[stage_idx];
@@ -829,53 +1078,70 @@ static WGPUBindGroup build_stage_bg(const WgpuFrameOp *op, const WgpuProgram *wp
     return wgpuDeviceCreateBindGroup(g_wgpu.device, &bgd);
 }
 
+extern uint32_t wgpu_d2f_call_count(void);
+extern void wgpu_dump_program_wgsl(const NvnProgram *p, uint64_t attr_kind_key, const char *tag);
+
+extern void wgpu_dump_fs_alpha_wgsl(const NvnProgram *p, uint64_t attr_kind_key, uint8_t alpha_func, const char *tag);
+
 static bool fmt_has_stencil(WGPUTextureFormat fmt) {
     return fmt == WGPUTextureFormat_Depth24PlusStencil8 ||
            fmt == WGPUTextureFormat_Depth32FloatStencil8 ||
            fmt == WGPUTextureFormat_Stencil8;
 }
 
-static uint32_t replay_frame(WGPUCommandEncoder enc, const WgpuFrame *f, NvnTexture *present_tex, WGPUTextureView swap_view) {
+static uint32_t g_skip_nrt, g_skip_gmem, g_skip_fdepth, g_skip_pipe, g_skip_bg, g_skip_vb, g_skip_ib;
+
+static uint32_t replay_frame(WGPUCommandEncoder enc, const WgpuFrame *f, NvnTexture *present_tex,
+                             WGPUTextureView swap_view, uint32_t swap_w, uint32_t swap_h) {
+    (void)present_tex;
     uint32_t drawn = 0;
     WGPURenderPassEncoder rp = NULL;
     NvnTexture *cur_rt = NULL;
     NvnTexture *cur_depth = NULL;
+    bool cur_depth_only = false;
+    bool cur_scratch_color = false;
     WGPUTextureFormat cur_fmt = g_wgpu.surface_format;
     WGPUTextureFormat cur_dfmt = WGPUTextureFormat_Undefined;
-    uint32_t cur_w = g_wgpu.width, cur_h = g_wgpu.height;
+    uint32_t cur_w = swap_w, cur_h = swap_h;
+    NvnTexture *pending_clear_depth_tex = NULL;
+    float pending_clear_depth_val = 1.0f;
 
-    static bool logged_frame_ops;
-    static bool logged_logo_ops;
-    bool log_ops = (!logged_frame_ops && f->num_ops >= 8) || (!logged_logo_ops && f->num_ops >= 20);
-    if (log_ops) {
-        if (f->num_ops >= 20) logged_logo_ops = true;
-        else logged_frame_ops = true;
-        LOG("[webgpu] --- FRAME DUMP (ops=%u, present_tex=%p) ---\n", f->num_ops, (void *)present_tex);
-    }
+    struct { uint32_t off, size; WgpuBufferSlice slice; } gpu_vb_cache[FRAME_DEDUP_MAX];
+    uint32_t gpu_vb_ncache = 0;
 
     for (uint32_t i = 0; i < f->num_ops; i++) {
         const WgpuFrameOp *op = &f->ops[i];
+        if (op->kind == FOP_CLEAR_DEPTH) {
+            if (op->depth) {
+                pending_clear_depth_tex = op->depth;
+                pending_clear_depth_val = op->clear_depth;
+                if (rp && cur_depth == op->depth) {
+                    wgpuRenderPassEncoderEnd(rp);
+                    wgpuRenderPassEncoderRelease(rp);
+                    rp = NULL;
+                }
+            }
+            continue;
+        }
         if (op->kind == FOP_CLEAR) {
             if (rp) { wgpuRenderPassEncoderEnd(rp); wgpuRenderPassEncoderRelease(rp); rp = NULL; }
             WGPUTextureView view = swap_view;
             cur_rt = op->rt0;
             cur_depth = NULL;
+            cur_depth_only = false;
+            cur_scratch_color = false;
             cur_fmt = g_wgpu.surface_format;
             cur_dfmt = WGPUTextureFormat_Undefined;
-            cur_w = g_wgpu.width; cur_h = g_wgpu.height;
+            cur_w = swap_w; cur_h = swap_h;
             if (op->rt0) {
                 WgpuTexture *wt = wgpu_tex_get(op->rt0);
                 if (wt && wt->view && !wt->is_depth) {
                     wt->uploaded = true; // GPU-rendered target: never overwrite from guest RAM
+                    wt->is_rt = true;
                     view = wt->view;
                     cur_fmt = wt->format;
                     cur_w = wt->width; cur_h = wt->height;
                 }
-            }
-            if (log_ops) {
-                LOG("[webgpu]   op[%u] CLEAR rt0=%p (%ux%u fmt=%d) rgba=(%.2f,%.2f,%.2f,%.2f)\n",
-                    i, (void *)op->rt0, cur_w, cur_h, (int)cur_fmt,
-                    op->clear_rgba[0], op->clear_rgba[1], op->clear_rgba[2], op->clear_rgba[3]);
             }
             WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
             ca.view = view;
@@ -888,88 +1154,139 @@ static uint32_t replay_frame(WGPUCommandEncoder enc, const WgpuFrame *f, NvnText
             rp = wgpuCommandEncoderBeginRenderPass(enc, &rpd);
             continue;
         }
-        if (op->kind != FOP_DRAW || !op->program || !op->program->backend || op->count == 0) continue;
-        const WgpuProgram *wp = (const WgpuProgram *)op->program->backend;
-        if (!wp->vs || !wp->fs || !wp->pipe_layout) continue;
-        int nrt = 0;
-        for (int rt = 0; rt < 8; rt++) if ((wp->fs_rt_mask >> (rt * 4)) & 0xF) nrt++;
-        if (nrt > 1) continue;
-        if (wp->uses_gmem[0] || wp->uses_gmem[1]) continue;
+        if (op->kind != FOP_DRAW || !op->program || op->count == 0) continue;
+        bool depth_only = (op->ncolor == 0);
+        uint64_t ak = wgpu_attr_kind_key(op->attrib, op->nattrib);
+        uint8_t af = op->color_state[2];
+        const WgpuProgram *wp = wgpu_program_get_variant(op->program, ak, af);
+        if (!wp || !wp->vs || (!depth_only && !wp->fs) || !wp->pipe_layout) { g_skip_pipe++; continue; }
+        bool need_frag_discard = depth_only && wp->fs && (wp->fs_uses_discard || (af >= 1 && af <= 7) || wp->fs_writes_depth);
+        bool eff_depth_only = depth_only && !need_frag_discard;
+        if (!depth_only) {
+            int nrt = 0;
+            for (int rt = 0; rt < 8; rt++) if ((wp->fs_rt_mask >> (rt * 4)) & 0xF) nrt++;
+            if (nrt > 1) { g_skip_nrt++; continue; }
+        }
+        if (wp->uses_gmem[0] || wp->uses_gmem[1]) { g_skip_gmem++; continue; }
 
+        NvnTexture *want_rt = depth_only ? NULL : op->rt0;
         NvnTexture *want_depth = op->depth;
         WgpuTexture *dwt = want_depth ? wgpu_tex_get(want_depth) : NULL;
-        WgpuTexture *rwt = op->rt0 ? wgpu_tex_get(op->rt0) : NULL;
-        uint32_t want_w = (rwt && !rwt->is_depth) ? rwt->width : g_wgpu.width;
-        uint32_t want_h = (rwt && !rwt->is_depth) ? rwt->height : g_wgpu.height;
-        if (dwt && (!dwt->is_depth || !dwt->view || dwt->width != want_w || dwt->height != want_h)) {
+        WgpuTexture *rwt = want_rt ? wgpu_tex_get(want_rt) : NULL;
+        if (depth_only) {
+            if (!dwt || !dwt->is_depth || !dwt->view) continue;
+        }
+        uint32_t want_w = depth_only ? dwt->width : ((rwt && rwt->view && !rwt->is_depth) ? rwt->width : swap_w);
+        uint32_t want_h = depth_only ? dwt->height : ((rwt && rwt->view && !rwt->is_depth) ? rwt->height : swap_h);
+        if (!depth_only && dwt && (!dwt->is_depth || !dwt->view || dwt->width != want_w || dwt->height != want_h)) {
             want_depth = NULL;
             dwt = NULL;
         }
-        // WebGPU forbids frag_depth output without a depth attachment.
-        if (wp->fs_writes_depth && !dwt) {
-            if (log_ops) LOG("[webgpu]   op[%u] SKIP DRAW (frag_depth without matching depth rt)\n", i);
-            continue;
+        if (!depth_only && wp->fs_writes_depth && !dwt) { g_skip_fdepth++; continue; }
+        if (need_frag_discard && !get_discard_scratch_view(want_w, want_h)) {
+            need_frag_discard = false;
+            eff_depth_only = true;
+            if (wp->fs_writes_depth) continue;
         }
 
-        // Ensure render pass targets (op->rt0, want_depth)
-        if (!rp || cur_rt != op->rt0 || cur_depth != want_depth) {
+        // If any bound texture is a dirty depth buffer sampled as float, mirror it to R32Float outside the render pass.
+        if (!depth_only) {
+            for (int st_i = 0; st_i < 2; st_i++) {
+                WgpuTexture *copy_dwt = NULL;
+                while (stage_needs_depth_float(op, wp, st_i, want_rt, want_depth, &copy_dwt) && copy_dwt) {
+                    if (rp) { wgpuRenderPassEncoderEnd(rp); wgpuRenderPassEncoderRelease(rp); rp = NULL; }
+                    wgpu_depth_to_float(enc, copy_dwt);
+                }
+            }
+            // If this draw samples the active color target itself, snapshot it outside the render pass
+            // instead of falling back to the 1x1 white dummy texture (which caused bloom/fog blowout!).
+            if (rwt && (stage_needs_rt_snap(op, wp, 0, want_rt) || stage_needs_rt_snap(op, wp, 1, want_rt))) {
+                if (rp) { wgpuRenderPassEncoderEnd(rp); wgpuRenderPassEncoderRelease(rp); rp = NULL; }
+                wgpu_rt_snapshot(enc, rwt);
+            }
+        }
+
+        // Ensure render pass targets (want_rt, want_depth, eff_depth_only, need_frag_discard)
+        if (!rp || cur_rt != want_rt || cur_depth != want_depth || cur_depth_only != eff_depth_only || cur_scratch_color != need_frag_discard) {
             if (rp) { wgpuRenderPassEncoderEnd(rp); wgpuRenderPassEncoderRelease(rp); rp = NULL; }
-            WGPUTextureView view = swap_view;
-            cur_rt = op->rt0;
+            cur_rt = want_rt;
             cur_depth = want_depth;
-            cur_fmt = g_wgpu.surface_format;
+            cur_depth_only = eff_depth_only;
+            cur_scratch_color = need_frag_discard;
+            cur_fmt = eff_depth_only ? WGPUTextureFormat_Undefined : (need_frag_discard ? WGPUTextureFormat_RGBA8Unorm : g_wgpu.surface_format);
             cur_dfmt = dwt ? dwt->format : WGPUTextureFormat_Undefined;
             cur_w = want_w; cur_h = want_h;
-            if (rwt && rwt->view && !rwt->is_depth) {
-                rwt->uploaded = true;
-                view = rwt->view;
-                cur_fmt = rwt->format;
-            }
+
             WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-            ca.view = view;
-            ca.loadOp = WGPULoadOp_Load;
-            ca.storeOp = WGPUStoreOp_Store;
             WGPURenderPassDescriptor rpd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-            rpd.colorAttachmentCount = 1;
-            rpd.colorAttachments = &ca;
+            if (need_frag_discard) {
+                ca.view = get_discard_scratch_view(want_w, want_h);
+                ca.loadOp = WGPULoadOp_Clear;
+                ca.storeOp = WGPUStoreOp_Discard;
+                ca.clearValue = (WGPUColor){0, 0, 0, 0};
+                rpd.colorAttachmentCount = 1;
+                rpd.colorAttachments = &ca;
+            } else if (!eff_depth_only) {
+                WGPUTextureView view = swap_view;
+                if (rwt && rwt->view && !rwt->is_depth) {
+                    rwt->uploaded = true;
+                    rwt->is_rt = true;
+                    view = rwt->view;
+                    cur_fmt = rwt->format;
+                }
+                ca.view = view;
+                ca.loadOp = WGPULoadOp_Load;
+                ca.storeOp = WGPUStoreOp_Store;
+                rpd.colorAttachmentCount = 1;
+                rpd.colorAttachments = &ca;
+            }
             WGPURenderPassDepthStencilAttachment dsa = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
             if (dwt && dwt->view) {
+                bool do_clear = (pending_clear_depth_tex == want_depth) || !dwt->uploaded;
+                dwt->uploaded = true;
+                if (do_clear) dwt->depth_float_dirty = true;
                 dsa.view = dwt->view;
-                dsa.depthLoadOp = WGPULoadOp_Clear;
+                dsa.depthLoadOp = do_clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
                 dsa.depthStoreOp = WGPUStoreOp_Store;
-                dsa.depthClearValue = 1.0f;
+                dsa.depthClearValue = do_clear ? pending_clear_depth_val : 1.0f;
                 if (fmt_has_stencil(dwt->format)) {
-                    dsa.stencilLoadOp = WGPULoadOp_Clear;
+                    dsa.stencilLoadOp = do_clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
                     dsa.stencilStoreOp = WGPUStoreOp_Store;
                     dsa.stencilClearValue = 0;
                 }
+                if (pending_clear_depth_tex == want_depth) pending_clear_depth_tex = NULL;
                 rpd.depthStencilAttachment = &dsa;
             }
             rp = wgpuCommandEncoderBeginRenderPass(enc, &rpd);
         }
+        if (dwt && op->ds[0] && op->ds[1]) dwt->depth_float_dirty = true;
 
         WGPUIndexFormat strip_fmt = WGPUIndexFormat_Undefined;
         if (op->indexed) {
             strip_fmt = (op->idx_type == 1) ? WGPUIndexFormat_Uint16 : WGPUIndexFormat_Uint32;
         }
+        uint32_t pipe_cm = need_frag_discard ? 0u : op->channel_mask;
+        uint8_t zero_cs[4] = {0, 0, 0, 0};
         WGPURenderPipeline pipe = wgpu_pipeline_lookup(
             wp, op->mode, strip_fmt, op->attrib, op->nattrib, op->stream, op->nstream,
-            op->color_state, op->blend, op->channel_mask, op->ds, op->poly,
-            cur_fmt, cur_dfmt);
-        if (!pipe) {
-            if (log_ops) LOG("[webgpu]   op[%u] DRAW pipe=NULL rt0=%p d=%p\n", i, (void *)op->rt0, (void *)want_depth);
-            continue;
-        }
+            need_frag_discard ? zero_cs : op->color_state, op->blend, pipe_cm, op->ds, op->poly,
+            op->poly_offset, cur_fmt, cur_dfmt);
+        if (!pipe) { g_skip_pipe++; continue; }
 
         WGPUBindGroup bg0 = build_stage_bg(op, wp, 0, f->arena, cur_rt, cur_depth);
         WGPUBindGroup bg1 = build_stage_bg(op, wp, 1, f->arena, cur_rt, cur_depth);
         if (!bg0 || !bg1) {
+            g_skip_bg++;
             if (bg0) wgpuBindGroupRelease(bg0);
             if (bg1) wgpuBindGroupRelease(bg1);
             continue;
         }
 
         wgpuRenderPassEncoderSetPipeline(rp, pipe);
+        if (!depth_only && (op->color_state[0] & 1)) {
+            WGPUColor bc = {op->blend_color[0], op->blend_color[1], op->blend_color[2], op->blend_color[3]};
+            wgpuRenderPassEncoderSetBlendConstant(rp, &bc);
+        }
         wgpuRenderPassEncoderSetBindGroup(rp, 0, bg0, 0, NULL);
         wgpuRenderPassEncoderSetBindGroup(rp, 1, bg1, 0, NULL);
 
@@ -982,7 +1299,14 @@ static uint32_t replay_frame(WGPUCommandEncoder enc, const WgpuFrame *f, NvnText
             if (vx + vw > (float)cur_w) vw = (float)cur_w - vx;
             if (vy + vh > (float)cur_h) vh = (float)cur_h - vy;
             if (vw > 0.0f && vh > 0.0f) {
-                wgpuRenderPassEncoderSetViewport(rp, vx, vy, vw, vh, 0.0f, 1.0f);
+                float dmin = op->depth_range[0];
+                float dmax = op->depth_range[1];
+                if (dmin < 0.0f) dmin = 0.0f;
+                if (dmin > 1.0f) dmin = 1.0f;
+                if (dmax < 0.0f) dmax = 0.0f;
+                if (dmax > 1.0f) dmax = 1.0f;
+                if (dmin > dmax) { float t = dmin; dmin = dmax; dmax = t; }
+                wgpuRenderPassEncoderSetViewport(rp, vx, vy, vw, vh, dmin, dmax);
             }
         }
         if (op->scissor[2] > 0 && op->scissor[3] > 0) {
@@ -1012,17 +1336,27 @@ static uint32_t replay_frame(WGPUCommandEncoder enc, const WgpuFrame *f, NvnText
         for (uint32_t s = 0; s < 16; s++) {
             if (!(stream_used & (1u << s))) continue;
             const WgpuSliceRef *sr = &op->vb[s];
-            if (sr->size == 0 || !f->arena) { vb_ok = false; break; }
-            WgpuBufferSlice bs = wgpu_buf_upload(f->arena + sr->off, sr->size, WGPUBufferUsage_Vertex, 4);
-            if (!bs.buffer) { vb_ok = false; break; }
+            if (sr->size == 0 || !f->arena) { vb_ok = false; g_skip_vb++; break; }
+            WgpuBufferSlice bs = {NULL, 0, 0};
+            for (uint32_t ci = 0; ci < gpu_vb_ncache; ci++) {
+                if (gpu_vb_cache[ci].off == sr->off && gpu_vb_cache[ci].size >= sr->size) {
+                    bs = gpu_vb_cache[ci].slice;
+                    bs.size = sr->size;
+                    break;
+                }
+            }
+            if (!bs.buffer) {
+                bs = wgpu_buf_upload(f->arena + sr->off, sr->size, WGPUBufferUsage_Vertex, 4);
+                if (bs.buffer && gpu_vb_ncache < FRAME_DEDUP_MAX) {
+                    gpu_vb_cache[gpu_vb_ncache].off = sr->off;
+                    gpu_vb_cache[gpu_vb_ncache].size = sr->size;
+                    gpu_vb_cache[gpu_vb_ncache].slice = bs;
+                    gpu_vb_ncache++;
+                }
+            }
+            if (!bs.buffer) { vb_ok = false; g_skip_vb++; break; }
             wgpuRenderPassEncoderSetVertexBuffer(rp, slot_idx, bs.buffer, bs.offset, bs.size);
             slot_idx++;
-        }
-
-        if (log_ops && op->rt0 == present_tex && op->ubuf[1][0].size >= 8 && f->arena) {
-            const float *cb3 = (const float *)(f->arena + op->ubuf[1][0].off);
-            LOG("[webgpu]   op[%u] PRESENT_DRAW cb3=(%.3f, %.3f, %.3f, %.3f) sz=%u\n",
-                i, cb3[0], cb3[1], cb3[2], cb3[3], op->ubuf[1][0].size);
         }
 
         if (vb_ok) {
@@ -1033,10 +1367,14 @@ static uint32_t replay_frame(WGPUCommandEncoder enc, const WgpuFrame *f, NvnText
                     wgpuRenderPassEncoderSetIndexBuffer(rp, ibs.buffer, ifmt, ibs.offset, ibs.size);
                     wgpuRenderPassEncoderDrawIndexed(rp, op->count, op->instances, 0, op->base_vertex, op->base_instance);
                     drawn++;
+                } else {
+                    g_skip_ib++;
                 }
             } else if (!op->indexed) {
                 wgpuRenderPassEncoderDraw(rp, op->count, op->instances, op->first, op->base_instance);
                 drawn++;
+            } else {
+                g_skip_ib++;
             }
         }
 
@@ -1056,12 +1394,15 @@ void wgpu_ui_present_tick(void) {
     if (!g_wgpu.ready) return;
     wgpu_drain_program_queue();
 
+    static uint64_t g_last_replayed_seq;
+    bool new_frame = false;
     pthread_mutex_lock(&g_frame_lock);
     if (g_ready_frame.has_data) {
         WgpuFrame tmp = g_exec_frame;
         g_exec_frame = g_ready_frame;
         g_ready_frame = tmp;
         frame_reset(&g_ready_frame);
+        new_frame = true;
     }
     pthread_mutex_unlock(&g_frame_lock);
 
@@ -1084,12 +1425,19 @@ void wgpu_ui_present_tick(void) {
     }
 
     WGPUTextureView view = wgpuTextureCreateView(st.texture, NULL);
+    uint32_t swap_w = wgpuTextureGetWidth(st.texture);
+    uint32_t swap_h = wgpuTextureGetHeight(st.texture);
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_wgpu.device, NULL);
 
+    uint64_t t0 = plat_now_ns();
     uint32_t replayed = 0;
-    if (g_exec_frame.has_data && g_exec_frame.num_ops > 0) {
-        replayed = replay_frame(enc, &g_exec_frame, tex, view);
+    bool should_replay = g_exec_frame.has_data && g_exec_frame.num_ops > 0 &&
+                         (new_frame || req != g_last_replayed_seq);
+    if (should_replay) {
+        replayed = replay_frame(enc, &g_exec_frame, tex, view, swap_w, swap_h);
+        g_last_replayed_seq = req;
     }
+    uint64_t t1 = plat_now_ns();
 
     // Final blit pass to present_tex -> #canvas (or clear color if no present_tex rendered yet)
     double r = g_wgpu.last_clear[0];
@@ -1125,24 +1473,45 @@ void wgpu_ui_present_tick(void) {
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, NULL);
     wgpuCommandEncoderRelease(enc);
 
+    // Flush ALL staged VB/IB/UBO/SSBO writes in at most 3 wgpuQueueWriteBuffer calls!
+    wgpu_buffers_flush();
+    uint64_t t2 = plat_now_ns();
+
     wgpuQueueSubmit(g_wgpu.queue, 1, &cb);
     wgpuCommandBufferRelease(cb);
     wgpuTextureViewRelease(view);
     wgpuTextureRelease(st.texture);
     wgpu_buffers_reset_frame();
+    wgpu_tex_collect_deferred();
+    uint64_t t3 = plat_now_ns();
     atomic_store(&g_present_done_seq, req);
 
+    static double acc_rep_ms, acc_flush_ms, acc_sub_ms;
+    static uint32_t acc_frames;
+    if (should_replay) {
+        acc_rep_ms += (double)(t1 - t0) / 1e6;
+        acc_flush_ms += (double)(t2 - t1) / 1e6;
+        acc_sub_ms += (double)(t3 - t2) / 1e6;
+        acc_frames++;
+    }
+
     if (g_wgpu.frames == 1 || (g_wgpu.frames % 120) == 0) {
-        LOG("[webgpu] present #%llu (game_presents=%llu, ops=%u, replayed=%u, pipes=%u, draws=%llu, clears=%llu, tex=%llu, prog=%llu)\n",
+        double nf = acc_frames ? (double)acc_frames : 1.0;
+        LOG("[webgpu] present #%llu (gp=%llu, ops=%u, rep=%u, arena=%.1fMB/%s, pipes=%u, tex=%llu, d2f=%u, ms[rep=%.1f flush=%.1f sub=%.1f], skip[nrt=%u gmem=%u fd=%u pipe=%u bg=%u vb=%u ib=%u])\n",
             (unsigned long long)g_wgpu.frames,
             (unsigned long long)req,
             g_exec_frame.num_ops,
             replayed,
+            (double)g_exec_frame.arena_used / (1024.0 * 1024.0),
+            g_exec_frame.arena_overflow ? "OVF" : "ok",
             wgpu_pipeline_count(),
-            (unsigned long long)g_wgpu.draws,
-            (unsigned long long)g_wgpu.clears,
             (unsigned long long)g_wgpu.textures_created,
-            (unsigned long long)g_wgpu.programs_created);
+            wgpu_d2f_call_count(),
+            acc_rep_ms / nf, acc_flush_ms / nf, acc_sub_ms / nf,
+            g_skip_nrt, g_skip_gmem, g_skip_fdepth, g_skip_pipe, g_skip_bg, g_skip_vb, g_skip_ib);
+        acc_rep_ms = acc_flush_ms = acc_sub_ms = 0;
+        acc_frames = 0;
+        g_skip_nrt = g_skip_gmem = g_skip_fdepth = g_skip_pipe = g_skip_bg = g_skip_vb = g_skip_ib = 0;
     }
 }
 

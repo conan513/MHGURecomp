@@ -12,6 +12,7 @@
 typedef struct PipeKey {
     uint64_t vs_hash;
     uint64_t fs_hash;
+    uint64_t pipe_layout;
     uint32_t rt_format;
     uint32_t depth_format;
     uint32_t topology;
@@ -128,6 +129,7 @@ WGPUVertexFormat wgpu_map_vertex_format(uint32_t f) {
         case 0x30: return WGPUVertexFormat_Sint32x4;
         case 0x3D: return WGPUVertexFormat_Unorm10_10_10_2;
         case 0x51: return WGPUVertexFormat_Uint8;
+        case 0x69: return WGPUVertexFormat_Snorm8x4; // 4-byte placeholder for A2B10G10R10_SNORM
         default:   return WGPUVertexFormat_Float32x4;
     }
 }
@@ -235,9 +237,18 @@ WGPURenderPipeline wgpu_pipeline_lookup(const WgpuProgram *prog,
                                         uint32_t channel_mask,
                                         const uint8_t ds[8],
                                         const uint8_t poly[4],
+                                        const float poly_offset[3],
                                         WGPUTextureFormat rt_fmt,
                                         WGPUTextureFormat depth_fmt) {
     if (!prog || !prog->vs || !prog->fs || !prog->pipe_layout || !g_wgpu.device) return NULL;
+
+    bool has_bias = poly && ((poly[3] & 4) != 0) && poly_offset;
+    float bias_vals[3] = {0.0f, 0.0f, 0.0f};
+    if (has_bias) {
+        bias_vals[0] = poly_offset[0];
+        bias_vals[1] = poly_offset[1];
+        bias_vals[2] = poly_offset[2];
+    }
 
     uint32_t ah = 2166136261u;
     ah = fnv32(ah, attrib, (size_t)(nattrib > 16 ? 16 : nattrib) * 4);
@@ -248,11 +259,13 @@ WGPURenderPipeline wgpu_pipeline_lookup(const WgpuProgram *prog,
     uint32_t dph = 2166136261u;
     dph = fnv32(dph, ds, 8);
     dph = fnv32(dph, poly, 4);
+    if (has_bias) dph = fnv32(dph, bias_vals, sizeof(bias_vals));
 
     PipeKey key;
     memset(&key, 0, sizeof(key));
     key.vs_hash = prog->vs_hash;
     key.fs_hash = prog->fs_hash;
+    key.pipe_layout = (uint64_t)(uintptr_t)prog->pipe_layout;
     key.rt_format = (uint32_t)rt_fmt;
     key.depth_format = (uint32_t)depth_fmt;
     key.topology = topology;
@@ -275,56 +288,63 @@ WGPURenderPipeline wgpu_pipeline_lookup(const WgpuProgram *prog,
         }
     }
 
-    // Color targets & blending (currently render target 0 into surface/RT format)
+    // Color targets & blending (rt_fmt == Undefined means depth-only pass: omit fragment stage).
+    // Note: depth-only passes with alpha test / KIL pass a dummy RGBA8Unorm rt_fmt with channel_mask = 0
+    // so WebGPU executes discard; before writing depth without touching any real color target.
     WGPUBlendState blend_states[8];
     WGPUColorTargetState color_targets[8];
-    uint32_t rt_count = 0;
-    for (int rt = 0; rt < 8; rt++) {
-        if (!((prog->fs_rt_mask >> (rt * 4)) & 0xF)) continue;
-        color_targets[rt_count] = WGPU_COLOR_TARGET_STATE_INIT;
-        color_targets[rt_count].format = rt_fmt;
-        uint32_t cm = channel_mask ? ((channel_mask >> (rt * 4)) & 0xF) : 0xF;
-        color_targets[rt_count].writeMask =
-            ((cm & 1) ? WGPUColorWriteMask_Red : 0) |
-            ((cm & 2) ? WGPUColorWriteMask_Green : 0) |
-            ((cm & 4) ? WGPUColorWriteMask_Blue : 0) |
-            ((cm & 8) ? WGPUColorWriteMask_Alpha : 0);
-        if (color_state && ((color_state[0] >> rt) & 1) && blend) {
-            const uint8_t *b = blend[rt];
-            // NVN blend state layout (matches vulkan/exec.c:3541):
-            //   b[0]=index, b[1]=srcColor, b[2]=dstColor, b[3]=srcAlpha, b[4]=dstAlpha, b[5]=colorOp, b[6]=alphaOp
-            WGPUBlendOperation cop = map_blend_op(b[5]);
-            WGPUBlendOperation aop = map_blend_op(b[6]);
-            blend_states[rt_count].color.operation = cop;
-            blend_states[rt_count].color.srcFactor = map_blend_factor(b[1]);
-            blend_states[rt_count].color.dstFactor = map_blend_factor(b[2]);
-            blend_states[rt_count].alpha.operation = aop;
-            blend_states[rt_count].alpha.srcFactor = map_blend_factor(b[3]);
-            blend_states[rt_count].alpha.dstFactor = map_blend_factor(b[4]);
-            if (cop == WGPUBlendOperation_Min || cop == WGPUBlendOperation_Max) {
-                blend_states[rt_count].color.srcFactor = WGPUBlendFactor_One;
-                blend_states[rt_count].color.dstFactor = WGPUBlendFactor_One;
-            }
-            if (aop == WGPUBlendOperation_Min || aop == WGPUBlendOperation_Max) {
-                blend_states[rt_count].alpha.srcFactor = WGPUBlendFactor_One;
-                blend_states[rt_count].alpha.dstFactor = WGPUBlendFactor_One;
-            }
-            color_targets[rt_count].blend = &blend_states[rt_count];
-        }
-        rt_count++;
-    }
-    if (rt_count == 0) {
-        color_targets[0] = WGPU_COLOR_TARGET_STATE_INIT;
-        color_targets[0].format = rt_fmt;
-        color_targets[0].writeMask = WGPUColorWriteMask_All;
-        rt_count = 1;
-    }
-
     WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
-    fs.module = prog->fs;
-    fs.entryPoint = (WGPUStringView){.data = "fs_main", .length = 7};
-    fs.targetCount = rt_count;
-    fs.targets = color_targets;
+    bool depth_only = (rt_fmt == WGPUTextureFormat_Undefined);
+    if (!depth_only) {
+        uint32_t rt_count = 0;
+        for (int rt = 0; rt < 8; rt++) {
+            if (!((prog->fs_rt_mask >> (rt * 4)) & 0xF)) continue;
+            color_targets[rt_count] = WGPU_COLOR_TARGET_STATE_INIT;
+            color_targets[rt_count].format = rt_fmt;
+            uint32_t cm = (channel_mask >> (rt * 4)) & 0xF;
+            color_targets[rt_count].writeMask =
+                ((cm & 1) ? WGPUColorWriteMask_Red : 0) |
+                ((cm & 2) ? WGPUColorWriteMask_Green : 0) |
+                ((cm & 4) ? WGPUColorWriteMask_Blue : 0) |
+                ((cm & 8) ? WGPUColorWriteMask_Alpha : 0);
+            if (color_state && ((color_state[0] >> rt) & 1) && blend) {
+                const uint8_t *b = blend[rt];
+                WGPUBlendOperation cop = map_blend_op(b[5]);
+                WGPUBlendOperation aop = map_blend_op(b[6]);
+                blend_states[rt_count].color.operation = cop;
+                blend_states[rt_count].color.srcFactor = map_blend_factor(b[1]);
+                blend_states[rt_count].color.dstFactor = map_blend_factor(b[2]);
+                blend_states[rt_count].alpha.operation = aop;
+                blend_states[rt_count].alpha.srcFactor = map_blend_factor(b[3]);
+                blend_states[rt_count].alpha.dstFactor = map_blend_factor(b[4]);
+                if (cop == WGPUBlendOperation_Min || cop == WGPUBlendOperation_Max) {
+                    blend_states[rt_count].color.srcFactor = WGPUBlendFactor_One;
+                    blend_states[rt_count].color.dstFactor = WGPUBlendFactor_One;
+                }
+                if (aop == WGPUBlendOperation_Min || aop == WGPUBlendOperation_Max) {
+                    blend_states[rt_count].alpha.srcFactor = WGPUBlendFactor_One;
+                    blend_states[rt_count].alpha.dstFactor = WGPUBlendFactor_One;
+                }
+                color_targets[rt_count].blend = &blend_states[rt_count];
+            }
+            rt_count++;
+        }
+        if (rt_count == 0) {
+            color_targets[0] = WGPU_COLOR_TARGET_STATE_INIT;
+            color_targets[0].format = rt_fmt;
+            uint32_t cm0 = channel_mask & 0xF;
+            color_targets[0].writeMask =
+                ((cm0 & 1) ? WGPUColorWriteMask_Red : 0) |
+                ((cm0 & 2) ? WGPUColorWriteMask_Green : 0) |
+                ((cm0 & 4) ? WGPUColorWriteMask_Blue : 0) |
+                ((cm0 & 8) ? WGPUColorWriteMask_Alpha : 0);
+            rt_count = 1;
+        }
+        fs.module = prog->fs;
+        fs.entryPoint = (WGPUStringView){.data = "fs_main", .length = 7};
+        fs.targetCount = rt_count;
+        fs.targets = color_targets;
+    }
 
     // Group vertex attributes by NVN stream index
     WGPUVertexAttribute stream_attrs[16][16];
@@ -385,16 +405,20 @@ WGPURenderPipeline wgpu_pipeline_lookup(const WgpuProgram *prog,
         strip_idx_fmt != WGPUIndexFormat_Undefined) {
         rpd.primitive.stripIndexFormat = strip_idx_fmt;
     }
-    rpd.primitive.cullMode = WGPUCullMode_None; // Start conservative (no culling mismatch while bringing up rendering)
+    uint8_t cull = poly ? poly[0] : 0;
+    rpd.primitive.cullMode = (cull == 1) ? WGPUCullMode_Front
+                           : (cull == 2) ? WGPUCullMode_Back
+                           : WGPUCullMode_None;
     rpd.primitive.frontFace = (poly && poly[1] == 1) ? WGPUFrontFace_CCW : WGPUFrontFace_CW;
     rpd.multisample.count = 1;
     rpd.multisample.mask = 0xFFFFFFFFu;
-    rpd.fragment = &fs;
+    rpd.fragment = depth_only ? NULL : &fs;
 
-    if (depth_fmt == WGPUTextureFormat_Undefined && prog->fs_writes_depth) {
+    if (depth_fmt == WGPUTextureFormat_Undefined && !depth_only && prog->fs_writes_depth) {
         // WebGPU forbids frag_depth output when no depth/stencil attachment is present.
         return NULL;
     }
+    if (depth_only && depth_fmt == WGPUTextureFormat_Undefined) return NULL;
 
     WGPUDepthStencilState dss = WGPU_DEPTH_STENCIL_STATE_INIT;
     if (depth_fmt != WGPUTextureFormat_Undefined) {
@@ -402,6 +426,11 @@ WGPURenderPipeline wgpu_pipeline_lookup(const WgpuProgram *prog,
         bool dtest = ds && ds[0];
         dss.depthWriteEnabled = (dtest && ds[1]) ? WGPUOptionalBool_True : (prog->fs_writes_depth ? WGPUOptionalBool_True : WGPUOptionalBool_False);
         dss.depthCompare = dtest ? map_compare(ds[2]) : WGPUCompareFunction_Always;
+        if (has_bias) {
+            dss.depthBias = (int32_t)bias_vals[1];
+            dss.depthBiasSlopeScale = bias_vals[0];
+            dss.depthBiasClamp = bias_vals[2];
+        }
         rpd.depthStencil = &dss;
     }
 

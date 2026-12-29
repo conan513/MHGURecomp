@@ -239,6 +239,7 @@ static void emit_tex_call(ConvCtx *ctx, WStr *out, const char *fn, size_t fn_len
         else wsp(out, "textureSampleCompare(t%d, s%d, ", slot, slot);
         const char *cs[4]; size_t cl[4];
         int nc = unpack_vec_ctor(a[1], al[1], cs, cl);
+        const char *inner[4]; size_t il[4];
         if (tex->type == TEXTYPE_2D && nc == 3) {
             ws_append(out, "vec2<f32>(");
             convert_expr(ctx, out, cs[0], cl[0]);
@@ -246,6 +247,12 @@ static void emit_tex_call(ConvCtx *ctx, WStr *out, const char *fn, size_t fn_len
             convert_expr(ctx, out, cs[1], cl[1]);
             ws_append(out, "), ");
             convert_expr(ctx, out, cs[2], cl[2]);
+        } else if (tex->type == TEXTYPE_2D && nc == 2) {
+            // translate.c emits vec3(vec2(u, v), dref) or vec3((vec2(...) + off), dref)
+            ws_append(out, "(");
+            convert_expr(ctx, out, cs[0], cl[0]);
+            ws_append(out, "), ");
+            convert_expr(ctx, out, cs[1], cl[1]);
         } else if (tex->type == TEXTYPE_2D_ARRAY && nc == 4) {
             ws_append(out, "vec2<f32>(");
             convert_expr(ctx, out, cs[0], cl[0]);
@@ -255,6 +262,14 @@ static void emit_tex_call(ConvCtx *ctx, WStr *out, const char *fn, size_t fn_len
             convert_expr(ctx, out, cs[2], cl[2]);
             ws_append(out, "), ");
             convert_expr(ctx, out, cs[3], cl[3]);
+        } else if (tex->type == TEXTYPE_2D_ARRAY && nc == 3) {
+            // translate.c emits vec4(vec2(u, v), float(layer), dref)
+            ws_append(out, "(");
+            convert_expr(ctx, out, cs[0], cl[0]);
+            ws_append(out, "), u32(");
+            convert_expr(ctx, out, cs[1], cl[1]);
+            ws_append(out, "), ");
+            convert_expr(ctx, out, cs[2], cl[2]);
         } else if (tex->type == TEXTYPE_CUBE && nc == 4) {
             ws_append(out, "vec3<f32>(");
             convert_expr(ctx, out, cs[0], cl[0]);
@@ -264,6 +279,20 @@ static void emit_tex_call(ConvCtx *ctx, WStr *out, const char *fn, size_t fn_len
             convert_expr(ctx, out, cs[2], cl[2]);
             ws_append(out, "), ");
             convert_expr(ctx, out, cs[3], cl[3]);
+        } else if (tex->type == TEXTYPE_CUBE && nc == 2) {
+            // translate.c emits vec4(vec3(x, y, z), dref)
+            ws_append(out, "(");
+            convert_expr(ctx, out, cs[0], cl[0]);
+            ws_append(out, "), ");
+            convert_expr(ctx, out, cs[1], cl[1]);
+        } else if (tex->type == TEXTYPE_CUBE_ARRAY && nc == 2 && na >= 3 &&
+                   unpack_vec_ctor(cs[0], cl[0], inner, il) >= 3) {
+            ws_append(out, "(");
+            convert_expr(ctx, out, cs[0], cl[0]);
+            ws_append(out, "), u32(");
+            convert_expr(ctx, out, cs[1], cl[1]);
+            ws_append(out, "), ");
+            convert_expr(ctx, out, a[2], al[2]);
         } else {
             // Fallback: pass coordinates and 0.0 depth ref
             ws_append(out, "vec2<f32>(0.0), 0.0");
@@ -1269,8 +1298,18 @@ char *wgpu_glsl_to_wgsl(const ShaderInfo *info, int stage, const ShaderKey *key,
     convert_block(&ctx, &body_wgsl, mstart, body_len);
 
     // Record reflection on WgpuProgram for explicit bind group layouts
+    uint32_t cbuf_storage_mask = 0;
+    {
+        int ubo_used = 0;
+        for (int i = 0; i < 18; i++) {
+            if (!(info->cbuf_mask & (1u << i))) continue;
+            if (ubo_used < 12) ubo_used++;
+            else cbuf_storage_mask |= (1u << i);
+        }
+    }
     if (out_prog && (stage == STAGE_VERTEX || stage == STAGE_FRAGMENT)) {
         out_prog->cbuf_mask[slot_idx] = info->cbuf_mask;
+        out_prog->cbuf_storage_mask[slot_idx] = cbuf_storage_mask;
         memcpy(out_prog->cbuf_nvec[slot_idx], cbuf_nvec, sizeof(cbuf_nvec));
         int nt = info->ntex < WGPU_MAX_TEX ? info->ntex : WGPU_MAX_TEX;
         out_prog->ntex[slot_idx] = (uint8_t)nt;
@@ -1285,24 +1324,25 @@ char *wgpu_glsl_to_wgsl(const ShaderInfo *info, int stage, const ShaderKey *key,
     WStr s = {0};
     uint32_t group = (stage == STAGE_FRAGMENT) ? 1u : 0u;
 
-    // 1. Bindings
+    // 1. Bindings (max 12 uniform buffers per stage in WebGPU; overflow + sys buffers use storage, read)
     for (int i = 0; i < 18; i++) {
         if (!(info->cbuf_mask & (1u << i))) continue;
-        wsp(&s, "@group(%u) @binding(%d) var<uniform> cb%d: array<vec4<u32>, %u>;\n",
-            group, i, i, cbuf_nvec[i]);
+        const char *as = (cbuf_storage_mask & (1u << i)) ? "storage, read" : "uniform";
+        wsp(&s, "@group(%u) @binding(%d) var<%s> cb%d: array<vec4<u32>, %u>;\n",
+            group, i, as, i, cbuf_nvec[i]);
     }
     if (uses_gmem) {
         wsp(&s, "@group(%u) @binding(%d) var<storage, %s> gmem_: array<u32>;\n",
             group, GMEM_BUFFER_INDEX, info->uses_gmem_store ? "read_write" : "read");
     }
     if (uses_rscale) {
-        wsp(&s, "@group(%u) @binding(18) var<uniform> rscale: array<vec4<f32>, 67>;\n", group);
+        wsp(&s, "@group(%u) @binding(18) var<storage, read> rscale: array<vec4<f32>, 67>;\n", group);
     }
     if (uses_tint) {
-        wsp(&s, "@group(%u) @binding(19) var<uniform> ltint: array<vec4<f32>, 2>;\n", group);
+        wsp(&s, "@group(%u) @binding(19) var<storage, read> ltint: array<vec4<f32>, 2>;\n", group);
     }
     if (uses_alpha_ref) {
-        wsp(&s, "@group(%u) @binding(%d) var<uniform> alpha_ref: vec4<f32>;\n", group, ALPHA_REF_BUFFER_INDEX);
+        wsp(&s, "@group(%u) @binding(%d) var<storage, read> alpha_ref: vec4<f32>;\n", group, ALPHA_REF_BUFFER_INDEX);
     }
     for (int i = 0; i < info->ntex && i < WGPU_MAX_TEX; i++) {
         const ShaderTexture *t = &info->tex[i];

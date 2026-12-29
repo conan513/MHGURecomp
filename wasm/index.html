@@ -46,6 +46,7 @@
       min-height: 0;
     }
     #canvas-wrap {
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -54,6 +55,31 @@
       min-height: 0;
       overflow: hidden;
       padding: 8px;
+    }
+    #movie-video {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: contain;
+      background: #000;
+      display: none;
+      z-index: 9999;
+      cursor: pointer;
+    }
+    #movie-hint {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 10000;
+      display: none;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(15, 17, 21, 0.8);
+      color: #e6e8ee;
+      font-size: 13px;
+      pointer-events: none;
+      border: 1px solid rgba(255, 255, 255, 0.18);
     }
     canvas {
       width: 100% !important;
@@ -91,6 +117,8 @@
   <main>
     <div id="canvas-wrap">
       <canvas id="canvas" width="1280" height="720" tabindex="0"></canvas>
+      <video id="movie-video" playsinline preload="auto"></video>
+      <div id="movie-hint">Kattintás / Enter / Esc: kihagyás</div>
     </div>
     <pre id="log"></pre>
   </main>
@@ -193,6 +221,109 @@
       }
     }
 
+    const movieEl = document.getElementById('movie-video');
+    const movieHintEl = document.getElementById('movie-hint');
+    let movieState = 0; // 0=idle, 1=playing/loading, 2=ended/error/skipped
+    let movieAutoplayMuted = false;
+
+    function updateMovieHint() {
+      if (movieState !== 1) {
+        movieHintEl.style.display = 'none';
+        return;
+      }
+      movieHintEl.textContent = movieAutoplayMuted
+        ? 'Kattintás: hang be · Enter / Esc: kihagyás'
+        : 'Kattintás / Enter / Esc: kihagyás';
+      movieHintEl.style.display = 'block';
+    }
+
+    function finishMovie(reason) {
+      if (movieState === 2) return;
+      movieState = 2;
+      movieAutoplayMuted = false;
+      try { movieEl.pause(); } catch (_) {}
+      movieEl.style.display = 'none';
+      updateMovieHint();
+      appendLog('[movie/js] finished (' + reason + ')');
+    }
+
+    movieEl.addEventListener('loadedmetadata', () => {
+      appendLog('[movie/js] metadata ' + movieEl.videoWidth + 'x' + movieEl.videoHeight + ' dur=' + (movieEl.duration || 0).toFixed(1) + 's');
+    });
+    movieEl.addEventListener('playing', () => {
+      appendLog('[movie/js] playing ' + movieEl.videoWidth + 'x' + movieEl.videoHeight + ' muted=' + movieEl.muted + ' display=' + movieEl.style.display);
+    });
+    movieEl.addEventListener('ended', () => finishMovie('ended'));
+    movieEl.addEventListener('error', () => {
+      const code = movieEl.error ? movieEl.error.code : '?';
+      appendLog('[movie/js] video error code=' + code + ' src=' + movieEl.currentSrc);
+      finishMovie('error');
+    });
+    movieEl.addEventListener('click', () => {
+      if (movieState !== 1) return;
+      if (movieAutoplayMuted) {
+        movieAutoplayMuted = false;
+        movieEl.muted = false;
+        movieEl.play().catch(() => {});
+        updateMovieHint();
+        return;
+      }
+      finishMovie('skip-click');
+    });
+    window.addEventListener('keydown', (e) => {
+      if (movieState !== 1) return;
+      if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') {
+        e.preventDefault();
+        finishMovie('skip-key-' + e.key);
+      }
+    });
+
+    window.mhguMoviePlay = function (url) {
+      try { if (document.pointerLockElement) document.exitPointerLock(); } catch (_) {}
+      try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch (_) {}
+      movieState = 1;
+      movieAutoplayMuted = false;
+      movieEl.pause();
+      movieEl.muted = false;
+      movieEl.src = url;
+      movieEl.currentTime = 0;
+      movieEl.style.display = 'block';
+      updateMovieHint();
+      appendLog('[movie/js] play ' + url);
+      const p = movieEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch((err) => {
+          if (movieState !== 1) return;
+          appendLog('[movie/js] unmuted autoplay blocked (' + (err && err.name || err) + '), retrying muted');
+          movieAutoplayMuted = true;
+          movieEl.muted = true;
+          updateMovieHint();
+          movieEl.play().catch((err2) => {
+            appendLog('[movie/js] muted play failed: ' + err2);
+            finishMovie('play-failed');
+          });
+        });
+      }
+    };
+    window.mhguMovieStop = function () {
+      movieState = 0;
+      movieAutoplayMuted = false;
+      try { movieEl.pause(); } catch (_) {}
+      movieEl.removeAttribute('src');
+      try { movieEl.load(); } catch (_) {}
+      movieEl.style.display = 'none';
+      updateMovieHint();
+    };
+    window.mhguMovieState = function () { return movieState; };
+    window.mhguMovieTimeMs = function () {
+      const t = movieEl.currentTime;
+      return Number.isFinite(t) && t > 0 ? Math.floor(t * 1000) : 0;
+    };
+    window.mhguMovieDurationMs = function () {
+      const d = movieEl.duration;
+      return Number.isFinite(d) && d > 0 ? Math.floor(d * 1000) : 120000;
+    };
+
     var Module = {
       canvas: document.getElementById('canvas'),
       // Workaround for SDL3 3.4.2 on wasm64: onaudioprocess can pass Number instead of BigInt.
@@ -201,7 +332,12 @@
         CPtrToHeap32Index: (ptr) => Number(BigInt(ptr) / 4n),
       },
       print: (text) => { console.log(text); appendLog(text); },
-      printErr: (text) => { console.error(text); appendLog('[err] ' + text); },
+      printErr: (text) => {
+        const isErr = /FATAL|\[ERROR\]|WGSL error|\[webgpu\] error #|\[abort\]|Uncaught|TypeError/i.test(text);
+        if (isErr) console.error(text);
+        else console.log(text);
+        appendLog((isErr ? '[err] ' : '') + text);
+      },
       setStatus: (text) => { statusEl.textContent = text || 'Fut'; },
       onAbort: (what) => { statusEl.textContent = 'Hiba: ' + what; appendLog('[abort] ' + what); },
       preRun: [function () {
